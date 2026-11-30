@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use skyward_mavlink::{
     mavlink::MessageData,
     hydra::{ACK_TM_DATA, NACK_TM_DATA},
+    hydra::{IGNITION_ACK_TM_DATA, IgnitionNackReason},
 };
 use std::{
     fs,
@@ -31,6 +32,8 @@ use super::{
     utils::maximized_pane_ui,
     widget_gallery::WidgetGallery,
     widgets::ReceptionLed,
+    widgets::toast::ToastKind,
+    widgets::toast::ToastManager,
     windows::{ConnectionsWindow, LayoutManagerWindow},
 };
 
@@ -49,6 +52,7 @@ pub struct App {
     widget_gallery: WidgetGallery,
     sources_window: ConnectionsWindow,
     layout_manager_window: LayoutManagerWindow,
+    toast_manager: ToastManager,
 }
 
 // An app must implement the `App` trait to define how the ui is built
@@ -337,6 +341,9 @@ impl eframe::App for App {
         // Used for the profiler
         profiling::finish_frame!();
 
+        // ALWAYS LAST so taht Order::Foreground draws it always on top
+        self.toast_manager.render(ctx);
+
         // UNCOMMENT THIS TO ENABLE CONTINOUS MODE
         // ctx.request_repaint();
     }
@@ -400,6 +407,7 @@ impl App {
             message_bundle: MessageBundle::default(),
             sources_window: ConnectionsWindow::default(),
             layout_manager_window: LayoutManagerWindow::default(),
+            toast_manager: ToastManager::default(),
         }
     }
 
@@ -451,6 +459,37 @@ impl App {
                 .collect(),
         );
 
+        
+        for timed_msg in self.message_bundle.get(&[IGNITION_ACK_TM_DATA::ID]) {
+            if let MavMessage::IGNITION_ACK_TM(data) = &timed_msg.message {
+                match data.reason {
+                    IgnitionAckReason::IGNITION_OK => {
+                        self.toast_manager.push(
+                            ToastKind::Ack,
+                            "IGNITION ACK",
+                            Some("IGN STARTED".into()),
+                        );
+                    }
+                    reason => {
+                        let detail = match reason {
+                            IgnitionAckReason::IGNITION_REASON_NOT_ARMED => {
+                                "RIG DISARMED"
+                            }
+                            IgnitionAckReason::IGNITION_REASON_INVALID_HSM_STATE => {
+                                "INVALID FSM STATE"
+                            }
+                            IgnitionAckReason::IGNITION_REASON_DEBOUNCE => "DEBOUNCED",
+                            IgnitionAckReason::IGNITION_OK => unreachable!(),
+                        };
+                        self.toast_manager.push(
+                            ToastKind::Nack,
+                            "IGNITION NACK",
+                            Some(detail.into()),
+                        );
+                    }
+                }
+            }
+        }
         // Reset the message bundle after processing
         self.message_bundle.reset();
     }
