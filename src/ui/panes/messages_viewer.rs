@@ -169,13 +169,35 @@ impl PaneBehavior for MessagesViewerPane {
         pane_response
     }
 
-    fn update(&mut self, messages: &[&TimedMessage]) {
+    /*fn update(&mut self, messages: &[&TimedMessage]) {
         for msg in messages {
             if let Some(selected_msg) = &self.selected_message {
                 if let Some(fields) = MAVLINK_PROFILE.get_fields(*selected_msg) {
                     for field in fields {
                         if self.selected_fields.contains(&field.id()) {
                             let value = field.format(&msg.message);
+                            self.field_map.insert(field.id(), Some(value));
+                        }
+                    }
+                }
+            }
+        }
+    }*/
+    fn update(&mut self, messages: &[&TimedMessage]) {
+        for msg in messages {
+            if let Some(selected_msg) = &self.selected_message {
+                if let Some(fields) = MAVLINK_PROFILE.get_fields(*selected_msg) {
+                    for field in fields {
+                        if self.selected_fields.contains(&field.id()) {
+                            let value = match &msg.message {
+                                MavMessage::RIG_HASH_TM(data) => match field.id() {
+                                    0 => format!("{:08x}", data.obsw_commit),
+                                    1 => format!("{:08x}", data.boardcore_commit),
+                                    2 => format!("{:08x}", data.mavlink_commit),
+                                    _ => field.format(&msg.message),
+                                },
+                                _ => field.format(&msg.message),
+                            };
                             self.field_map.insert(field.id(), Some(value));
                         }
                     }

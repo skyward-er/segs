@@ -62,12 +62,12 @@ impl ToastManager {
                             ToastKind::Ack => (
                                 Color32::from_rgba_unmultiplied(20, 65, 35, (235.0 * alpha) as u8),
                                 Color32::from_rgba_unmultiplied(60, 200, 110, (255.0 * alpha) as u8),
-                                "✓",
+                                "OK",
                             ),
                             ToastKind::Nack => (
                                 Color32::from_rgba_unmultiplied(80, 22, 22, (235.0 * alpha) as u8),
                                 Color32::from_rgba_unmultiplied(235, 75, 75, (255.0 * alpha) as u8),
-                                "✕",
+                                "ERR",
                             ),
                         };
 
