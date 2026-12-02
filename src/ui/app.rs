@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use skyward_mavlink::{
     mavlink::MessageData,
     hydra::{ACK_TM_DATA, NACK_TM_DATA},
-    hydra::{IGNITION_ACK_TM_DATA, IgnitionNackReason},
+    hydra::{IGNITION_ACK_TM_DATA, Ignitionnackreason},
 };
 use std::{
     fs,
@@ -463,7 +463,7 @@ impl App {
         for timed_msg in self.message_bundle.get(&[IGNITION_ACK_TM_DATA::ID]) {
             if let MavMessage::IGNITION_ACK_TM(data) = &timed_msg.message {
                 match data.reason {
-                    IgnitionNackReason::IGNITION_OK => {
+                    Ignitionnackreason::IGNITION_OK => {
                         self.toast_manager.push(
                             ToastKind::Ack,
                             "IGNITION ACK",
@@ -472,14 +472,14 @@ impl App {
                     }
                     reason => {
                         let detail = match reason {
-                            IgnitionNackReason::IGNITION_REASON_NOT_ARMED => {
+                            Ignitionnackreason::IGNITION_REASON_NOT_ARMED => {
                                 "RIG DISARMED"
                             }
-                            IgnitionNackReason::IGNITION_REASON_INVALID_HSM_STATE => {
+                            Ignitionnackreason::IGNITION_REASON_INVALID_HSM_STATE => {
                                 "INVALID FSM STATE"
                             }
-                            IgnitionNackReason::IGNITION_REASON_DEBOUNCE => "DEBOUNCED",
-                            IgnitionNackReason::IGNITION_OK => unreachable!(),
+                            Ignitionnackreason::IGNITION_REASON_DEBOUNCE => "DEBOUNCED",
+                            Ignitionnackreason::IGNITION_OK => unreachable!(),
                         };
                         self.toast_manager.push(
                             ToastKind::Nack,
