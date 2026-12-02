@@ -76,7 +76,7 @@ impl ToastManager {
 
                         Frame::NONE
                             .fill(bg)
-                            .stroke(Stroke::new(1.5, border))
+                            .stroke(Stroke::new(1.5_f32, border))         
                             .corner_radius(CornerRadius::same(8))
                             .inner_margin(Margin::symmetric(16, 10))
                             .show(ui, |ui| {

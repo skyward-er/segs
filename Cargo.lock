@@ -2273,6 +2273,20 @@ dependencies = [
 
 [[package]]
 name = "mavlink-bindgen"
+version = "0.14.0"
+source = "git+https://git.skywarder.eu/avn/swd/mavlink/rust-mavlink.git?rev=1b51a25d717993d39004152f215c33f4333e2056#1b51a25d717993d39004152f215c33f4333e2056"
+dependencies = [
+ "crc-any",
+ "lazy_static",
+ "proc-macro2",
+ "quick-xml 0.36.2",
+ "quote",
+ "serde",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "mavlink-bindgen"
 version = "0.15.0"
 source = "git+https://git.skywarder.eu/avn/swd/mavlink/rust-mavlink.git?rev=eedd2b0d1b83af613298b72c9de3c741a2d51a82#eedd2b0d1b83af613298b72c9de3c741a2d51a82"
 dependencies = [
@@ -3436,7 +3450,7 @@ dependencies = [
  "glam",
  "itertools 0.14.0",
  "jiff",
- "mavlink-bindgen",
+ "mavlink-bindgen 0.14.0",
  "mint",
  "profiling",
  "ring-channel",
@@ -3664,10 +3678,10 @@ checksum = "b2aa850e253778c88a04c3d7323b043aeda9d3e30d5971937c1855769763678e"
 [[package]]
 name = "skyward_mavlink"
 version = "0.2.0"
-source = "git+https://git.skywarder.eu/avn/swd/mavlink/mavlink-skyward-lib.git?rev=69f8ca2f374abc1459049cc927cb721aa6314cff#69f8ca2f374abc1459049cc927cb721aa6314cff"
+source = "git+https://git.skywarder.eu/avn/swd/mavlink/mavlink-skyward-lib.git?rev=6e815e30ca41cb25c6393c19613e2979146509c5#6e815e30ca41cb25c6393c19613e2979146509c5"
 dependencies = [
  "bitflags 2.11.0",
- "mavlink-bindgen",
+ "mavlink-bindgen 0.15.0",
  "mavlink-core",
  "num-derive",
  "num-traits",

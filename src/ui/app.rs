@@ -32,8 +32,8 @@ use super::{
     utils::maximized_pane_ui,
     widget_gallery::WidgetGallery,
     widgets::ReceptionLed,
-    widgets::toast::ToastKind,
-    widgets::toast::ToastManager,
+    widgets::ToastKind,
+    widgets::ToastManager,
     windows::{ConnectionsWindow, LayoutManagerWindow},
 };
 
@@ -459,11 +459,11 @@ impl App {
                 .collect(),
         );
 
-        
+        #[cfg(feature = "conrig")]
         for timed_msg in self.message_bundle.get(&[IGNITION_ACK_TM_DATA::ID]) {
             if let MavMessage::IGNITION_ACK_TM(data) = &timed_msg.message {
                 match data.reason {
-                    IgnitionAckReason::IGNITION_OK => {
+                    IgnitionNackReason::IGNITION_OK => {
                         self.toast_manager.push(
                             ToastKind::Ack,
                             "IGNITION ACK",
@@ -472,14 +472,14 @@ impl App {
                     }
                     reason => {
                         let detail = match reason {
-                            IgnitionAckReason::IGNITION_REASON_NOT_ARMED => {
+                            IgnitionNackReason::IGNITION_REASON_NOT_ARMED => {
                                 "RIG DISARMED"
                             }
-                            IgnitionAckReason::IGNITION_REASON_INVALID_HSM_STATE => {
+                            IgnitionNackReason::IGNITION_REASON_INVALID_HSM_STATE => {
                                 "INVALID FSM STATE"
                             }
-                            IgnitionAckReason::IGNITION_REASON_DEBOUNCE => "DEBOUNCED",
-                            IgnitionAckReason::IGNITION_OK => unreachable!(),
+                            IgnitionNackReason::IGNITION_REASON_DEBOUNCE => "DEBOUNCED",
+                            IgnitionNackReason::IGNITION_OK => unreachable!(),
                         };
                         self.toast_manager.push(
                             ToastKind::Nack,
