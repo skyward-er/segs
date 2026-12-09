@@ -460,35 +460,11 @@ impl App {
         );
 
         #[cfg(feature = "conrig")]
-        for timed_msg in self.message_bundle.get(&[IGNITION_ACK_TM_DATA::ID]) {
-            if let MavMessage::IGNITION_ACK_TM(data) = &timed_msg.message {
-                match data.reason {
-                    Ignitionnackreason::IGNITION_OK => {
-                        self.toast_manager.push(
-                            ToastKind::Ack,
-                            "IGNITION ACK",
-                            Some("IGN STARTED".into()),
-                        );
-                    }
-                    reason => {
-                        let detail = match reason {
-                            Ignitionnackreason::IGNITION_REASON_NOT_ARMED => {
-                                "RIG DISARMED"
-                            }
-                            Ignitionnackreason::IGNITION_REASON_INVALID_HSM_STATE => {
-                                "INVALID FSM STATE"
-                            }
-                            Ignitionnackreason::IGNITION_REASON_DEBOUNCE => "DEBOUNCED",
-                            Ignitionnackreason::IGNITION_OK => unreachable!(),
-                        };
-                        self.toast_manager.push(
-                            ToastKind::Nack,
-                            "IGNITION NACK",
-                            Some(detail.into()),
-                        );
-                    }
-                }
-            }
+        for _timed_msg in self
+            .message_bundle
+            .get(&[IGNITION_BTN_PRESSED_TM_DATA::ID])
+        {
+            self.toast_manager.push(ToastKind::Ack, "IGNITION", None);
         }
         // Reset the message bundle after processing
         self.message_bundle.reset();

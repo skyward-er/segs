@@ -90,7 +90,7 @@ impl ToastManager {
                                     );
                                     if let Some(detail) = &toast.detail {
                                         ui.label(
-                                            RichText::new(format!("— {detail}"))
+                                            RichText::new(format!(": {detail}"))
                                                 .size(13.0)
                                                 .color(text_color),
                                         );
