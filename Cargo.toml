@@ -38,7 +38,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 
 [dependencies.skyward_mavlink]
 git = "https://git.skywarder.eu/avn/swd/mavlink/mavlink-skyward-lib.git"
-rev = "1b705185b381a01ab121d7359d9d3d495a18a0bf"
+rev = "04ed0a57d397a8eebbf1e96890819a1e9b76aba8"
 features = ["reflection", "hydra", "serde"]
 
 [dependencies.mavlink-bindgen]
