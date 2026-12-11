@@ -187,16 +187,29 @@ impl PaneBehavior for MessagesViewerPane {
         for msg in messages {
             if let Some(selected_msg) = &self.selected_message {
                 if let Some(fields) = MAVLINK_PROFILE.get_fields(*selected_msg) {
+                    let commit_hashes = match &msg.message {
+                        MavMessage::RIG_HASH_TM(data) => Some((
+                            "RIG",
+                            [data.obsw_commit, data.boardcore_commit, data.mavlink_commit],
+                        )),
+                        MavMessage::CONRIG_HASH_TM(data) => Some((
+                            "ConRIG",
+                            [data.obsw_commit, data.boardcore_commit, data.mavlink_commit],
+                        )),
+                        _ => None,
+                    };
+
                     for field in fields {
                         if self.selected_fields.contains(&field.id()) {
-                            let value = match &msg.message {
-                                MavMessage::RIG_HASH_TM(data) => match field.id() {
-                                    0 => format!("{:08x}", data.obsw_commit),
-                                    1 => format!("{:08x}", data.boardcore_commit),
-                                    2 => format!("{:08x}", data.mavlink_commit),
+                            let value = if let Some((board, hashes)) = commit_hashes {
+                                match field.id() {
+                                    0 => format!("[{board}] {:08x}", hashes[0]),
+                                    1 => format!("[{board}] {:08x}", hashes[1]),
+                                    2 => format!("[{board}] {:08x}", hashes[2]),
                                     _ => field.format(&msg.message),
-                                },
-                                _ => field.format(&msg.message),
+                                }
+                            } else {
+                                field.format(&msg.message)
                             };
                             self.field_map.insert(field.id(), Some(value));
                         }
