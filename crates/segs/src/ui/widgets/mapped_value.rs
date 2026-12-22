@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use egui::{Color32, Ui};
+use egui::{Align2, Color32, Ui};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -9,6 +9,7 @@ use crate::{
         components::{
             centered_value,
             mapping_table::{self, IntegerTextMapping},
+            staleness,
         },
         widget_settings::{WidgetDataSetting, WidgetSetting},
         widgets::WidgetTrait,
@@ -29,6 +30,8 @@ pub struct MappedValueWidget {
     auto_size: bool,
     /// Fixed value text size in logical points when automatic sizing is disabled.
     text_size: i64,
+    /// Milliseconds without a new sample after which the value is dimmed and tagged stale.
+    stale_after_ms: i64,
 }
 
 impl Default for MappedValueWidget {
@@ -40,6 +43,7 @@ impl Default for MappedValueWidget {
             mappings: Vec::new(),
             auto_size: true,
             text_size: centered_value::DEFAULT_TEXT_SIZE,
+            stale_after_ms: staleness::DEFAULT_STALE_AFTER_MS,
         }
     }
 }
@@ -66,10 +70,20 @@ impl WidgetTrait for MappedValueWidget {
         // Resolve the current output, its mapped background and whether a configured mapping matched
         let current = self.current_mapping(data_store);
         let (value, fill) = match &current {
-            Ok(mapping) => (mapping.text.as_str(), mapping.color),
-            Err(fallback) => (fallback.as_str(), None),
+            Ok((_, Ok(mapping))) => (mapping.text.as_str(), mapping.color),
+            Ok((_, Err(unknown))) => (unknown.as_str(), None),
+            Err(placeholder) => (*placeholder, None),
         };
-        let sizing_value = if self.auto_size && current.is_ok() {
+
+        // Dim placeholders and values that stopped updating
+        let (freshness, dimmed) = match &current {
+            Ok((timestamp, _)) => {
+                let freshness = staleness::freshness(ui, data_store, *timestamp, self.stale_after_ms);
+                (freshness, freshness.is_stale())
+            }
+            Err(_) => (staleness::Freshness::Fresh, true),
+        };
+        let sizing_value = if self.auto_size && matches!(current, Ok((_, Ok(_)))) {
             self.widest_mapping(ui).unwrap_or(value)
         } else {
             value
@@ -85,7 +99,9 @@ impl WidgetTrait for MappedValueWidget {
             self.auto_size,
             self.text_size,
             false,
+            dimmed,
         );
+        staleness::paint_tag(ui, ui.max_rect(), Align2::RIGHT_TOP, freshness, None);
     }
 
     fn data_settings(&mut self) -> Vec<WidgetDataSetting<'_>> {
@@ -110,6 +126,7 @@ impl WidgetTrait for MappedValueWidget {
                 Some(centered_value::TEXT_SIZE_SETTING_WIDTH),
             ));
         }
+        settings.push(staleness::stale_after_setting(&mut self.stale_after_ms));
 
         settings
     }
@@ -127,27 +144,27 @@ impl WidgetTrait for MappedValueWidget {
 impl MappedValueWidget {
     /// Returns the configured row matching the latest stream value.
     ///
-    /// Returns `Err` with the fallback text to display without a background when
-    /// no stream is configured, no integer sample exists, or no row matches.
-    fn current_mapping(&self, data_store: &DataStore) -> Result<&IntegerTextMapping, String> {
-        let Some(stream_key) = self.stream else {
-            return Err("No stream".to_owned());
+    /// The returned tuple contains the latest sample's store-clock timestamp and the
+    /// lookup result, which is `Err` with an "Unknown" text naming the live value when
+    /// no row matches it. Returns `Err` with a placeholder, shown dimmed, when no stream
+    /// is configured or no integer sample exists.
+    fn current_mapping(
+        &self,
+        data_store: &DataStore,
+    ) -> Result<(f64, Result<&IntegerTextMapping, String>), &'static str> {
+        let stream_key = self.stream.ok_or("No stream")?;
+        let DataStream::I64(points) = data_store.stream(stream_key).ok_or("No data")? else {
+            return Err("Expected integer stream");
         };
-        let Some(stream) = data_store.stream(stream_key) else {
-            return Err("No data".to_owned());
-        };
-        let DataStream::I64(points) = stream else {
-            return Err("Expected integer stream".to_owned());
-        };
-        let Some(value) = points.last().map(|point| point.value) else {
-            return Err("No data".to_owned());
-        };
+        let point = points.last().ok_or("No data")?;
 
         // Honor persisted row order so malformed duplicate mappings are deterministic
-        self.mappings
+        let mapping = self
+            .mappings
             .iter()
-            .find(|mapping| mapping.parsed_value() == Some(value))
-            .ok_or_else(|| format!("Unknown ({value})"))
+            .find(|mapping| mapping.parsed_value() == Some(point.value))
+            .ok_or_else(|| format!("Unknown ({})", point.value));
+        Ok((point.timestamp, mapping))
     }
 
     /// Returns the widest valid output, or `None` when no valid mapping exists.
@@ -188,6 +205,7 @@ mod tests {
             "stream": null,
             "auto_size": true,
             "text_size": 32,
+            "stale_after_ms": 1000,
             "mappings": [
                 {"value": 10, "text": "ten"},
                 {"value": "bad", "text": "invalid first"},
@@ -257,8 +275,13 @@ mod tests {
             .collect(),
             ..Default::default()
         };
-        let current_text =
-            |widget: &MappedValueWidget| widget.current_mapping(store).map(|mapping| mapping.text.clone());
+        let current_text = |widget: &MappedValueWidget| {
+            widget
+                .current_mapping(store)
+                .unwrap()
+                .1
+                .map(|mapping| mapping.text.clone())
+        };
 
         // Lookup and persistence must agree on which duplicate owns the value
         assert_eq!(current_text(&widget), Ok("first".to_owned()));

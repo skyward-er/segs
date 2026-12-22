@@ -2,11 +2,17 @@
 
 use std::f32::consts::PI;
 
-use egui::{Align, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, Ui, Vec2, pos2};
+use egui::{Align, Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, Ui, Vec2, pos2};
 use segs_ui::style::CtxStyleExt;
 
 use super::{Element, IconKind, MotorValveKind, PidWidget, Symbol, ValveState, value_text};
-use crate::{dataflow::store::DataStore, ui::components::auto_size};
+use crate::{
+    dataflow::{StreamKey, store::DataStore},
+    ui::components::{
+        auto_size,
+        staleness::{self, Freshness},
+    },
+};
 
 /// Share of the widget left empty around the diagram.
 const MARGIN_RATIO: f32 = 0.05;
@@ -18,6 +24,10 @@ const THICK_STROKE_WIDTH: f32 = 0.4;
 const JUNCTION_RADIUS: f32 = 0.4;
 /// Segments used to approximate a half circle.
 const ARC_SEGMENTS: usize = 16;
+/// Radius of the marker flagging a stale symbol, in diagram units.
+const STALE_MARKER_RADIUS: f32 = 0.8;
+/// Smallest on-screen radius of the stale marker, in logical points.
+const MIN_STALE_MARKER_RADIUS: f32 = 3.0;
 
 /// Paints the whole diagram, scaled and centered to fit the widget rect.
 pub fn show(widget: &PidWidget, ui: &Ui, data_store: &DataStore) {
@@ -37,11 +47,26 @@ pub fn show(widget: &PidWidget, ui: &Ui, data_store: &DataStore) {
         return;
     };
     let view = View::fit(bounds, rect.shrink(rect.size().min_elem() * MARGIN_RATIO));
-    paint_diagram(widget, ui, &painter, &view, data_store);
+    let (stale_count, oldest) = paint_diagram(widget, ui, &painter, &view, data_store);
+
+    // Summarize stale symbols in one tag over the diagram
+    let plural = if stale_count == 1 { "" } else { "s" };
+    let tooltip = format!("{stale_count} symbol{plural} with stale data, marked in amber");
+    staleness::paint_tag(ui, rect, Align2::RIGHT_TOP, oldest, Some(tooltip));
 }
 
 /// Paints pipes and symbols through `view`, with live state taken from the data store.
-pub(super) fn paint_diagram(widget: &PidWidget, ui: &Ui, painter: &Painter, view: &View, data_store: &DataStore) {
+///
+/// Symbols whose stream stopped updating are dimmed and flagged with an amber marker.
+/// The returned tuple contains the number of stale symbols and the freshness of the
+/// oldest one, which is [`Freshness::Fresh`] when none is stale.
+pub(super) fn paint_diagram(
+    widget: &PidWidget,
+    ui: &Ui,
+    painter: &Painter,
+    view: &View,
+    data_store: &DataStore,
+) -> (usize, Freshness) {
     let line_color = ui.visuals().text_color();
 
     // Draw pipes first so symbols paint over their ends
@@ -53,6 +78,24 @@ pub(super) fn paint_diagram(widget: &PidWidget, ui: &Ui, painter: &Painter, view
         let points = path.map(|point| view.to_screen(point)).collect();
         painter.add(Shape::line(points, pipe_stroke));
     }
+
+    // Classify each symbol's stream while keeping the oldest stale one for the widget tag
+    let mut stale_count = 0;
+    let mut oldest = Freshness::Fresh;
+    let mut freshness_of = |stream: Option<StreamKey>| {
+        let freshness = stream
+            .and_then(|stream| data_store.latest(stream))
+            .map_or(Freshness::Fresh, |(timestamp, _)| {
+                staleness::freshness(ui, data_store, timestamp, widget.stale_after_ms)
+            });
+        if freshness.is_stale() {
+            stale_count += 1;
+            if freshness.age() > oldest.age() {
+                oldest = freshness;
+            }
+        }
+        freshness
+    };
 
     // Draw each symbol with live state taken from the data store
     for element in &widget.elements {
@@ -66,13 +109,16 @@ pub(super) fn paint_diagram(widget: &PidWidget, ui: &Ui, painter: &Painter, view
             Symbol::Icon(icon) => paint_icon(&pen, *icon),
             Symbol::MotorValve { kind, stream } => {
                 let state = kind.state(*stream, data_store);
-                paint_motor_valve(
-                    &pen,
-                    *kind,
-                    state,
-                    ui.app_style().success_fill,
-                    ui.app_style().error_fill,
-                );
+                let (mut open, mut closed) = (ui.app_style().success_fill, ui.app_style().error_fill);
+                let stale = freshness_of(*stream).is_stale();
+                if stale {
+                    open = staleness::dim_fill(ui, open);
+                    closed = staleness::dim_fill(ui, closed);
+                }
+                paint_motor_valve(&pen, *kind, state, open, closed);
+                if stale {
+                    paint_stale_marker(ui, painter, view, element);
+                }
             }
             Symbol::ValueDisplay {
                 stream,
@@ -81,15 +127,24 @@ pub(super) fn paint_diagram(widget: &PidWidget, ui: &Ui, painter: &Painter, view
                 decimals,
                 ..
             } => {
-                let text = value_text(*stream, unit, *decimals, data_store);
+                // Dim placeholders and stale values so they are never mistaken for a live reading
+                let stale = freshness_of(*stream).is_stale();
+                let (text, text_color) = match value_text(*stream, unit, *decimals, data_store) {
+                    Ok(text) if stale => (text, staleness::dim(ui, color.unwrap_or(line_color))),
+                    Ok(text) => (text, color.unwrap_or(line_color)),
+                    Err(placeholder) => (placeholder.to_owned(), ui.visuals().weak_text_color()),
+                };
                 paint_fitted_text(
                     ui,
                     painter,
                     view.rect_to_screen(element.bounds()),
                     &text,
-                    color.unwrap_or(line_color),
+                    text_color,
                     true,
                 );
+                if stale {
+                    paint_stale_marker(ui, painter, view, element);
+                }
             }
             Symbol::Label { text, .. } => {
                 paint_fitted_text(
@@ -104,6 +159,8 @@ pub(super) fn paint_diagram(widget: &PidWidget, ui: &Ui, painter: &Painter, view
             Symbol::Junction => pen.circle(pos2(0.5, 0.5), JUNCTION_RADIUS, true),
         }
     }
+
+    (stale_count, oldest)
 }
 
 /// Mapping from diagram space to screen space with a uniform scale.
@@ -313,6 +370,13 @@ fn paint_icon(pen: &Pen<'_>, icon: IconKind) {
             pen.shape(&outline, None);
         }
     }
+}
+
+/// Paints the amber dot flagging a stale symbol at the top-right corner of its bounds.
+fn paint_stale_marker(ui: &Ui, painter: &Painter, view: &View, element: &Element) {
+    let corner = view.rect_to_screen(element.bounds()).right_top();
+    let radius = view.stroke_width(STALE_MARKER_RADIUS).max(MIN_STALE_MARKER_RADIUS);
+    painter.circle_filled(corner, radius, ui.app_style().timeout_fill.to_opaque());
 }
 
 /// Paints a motor valve, filling its body green or red according to `state`.

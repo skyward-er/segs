@@ -46,7 +46,7 @@ pub struct StreamKey {
 
 #[derive(Debug, Clone, Copy)]
 pub struct DataPoint<T> {
-    /// Floating-point timestamp in seconds
+    /// Seconds on the owning [`store::DataStore`] clock
     pub timestamp: f64,
     pub value: T,
 }
@@ -102,7 +102,7 @@ pub enum DataStream {
 impl DataStream {
     /// Returns the most recent sample in this stream.
     ///
-    /// The returned tuple contains the adapter-relative timestamp in seconds
+    /// The returned tuple contains the store-clock timestamp in seconds
     /// followed by the sample value. `None` means the stream has no samples.
     pub fn last(&self) -> Option<(f64, DataValue)> {
         match self {

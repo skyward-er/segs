@@ -1,10 +1,10 @@
-use egui::Ui;
+use egui::{Align2, Ui};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     dataflow::{StreamKey, store::DataStore},
     ui::{
-        components::centered_value,
+        components::{centered_value, staleness},
         widget_settings::{WidgetDataSetting, WidgetSetting},
         widgets::WidgetTrait,
     },
@@ -16,6 +16,8 @@ pub struct ValueDisplayWidget {
     stream: Option<StreamKey>,
     auto_size: bool,
     text_size: i64,
+    /// Milliseconds without a new sample after which the value is dimmed and tagged stale.
+    stale_after_ms: i64,
 }
 
 impl Default for ValueDisplayWidget {
@@ -26,13 +28,21 @@ impl Default for ValueDisplayWidget {
             stream: None,
             auto_size: true,
             text_size: centered_value::DEFAULT_TEXT_SIZE,
+            stale_after_ms: staleness::DEFAULT_STALE_AFTER_MS,
         }
     }
 }
 
 impl WidgetTrait for ValueDisplayWidget {
     fn show(&self, ui: &mut Ui, data_store: &mut DataStore) {
-        let value = self.value_text(data_store);
+        // Dim placeholders and values that stopped updating
+        let (value, freshness, dimmed) = match self.latest_text(data_store) {
+            Ok((timestamp, value)) => {
+                let freshness = staleness::freshness(ui, data_store, timestamp, self.stale_after_ms);
+                (value, freshness, freshness.is_stale())
+            }
+            Err(placeholder) => (placeholder.to_owned(), staleness::Freshness::Fresh, true),
+        };
         centered_value::show(
             ui,
             &self.label,
@@ -42,7 +52,9 @@ impl WidgetTrait for ValueDisplayWidget {
             self.auto_size,
             self.text_size,
             true,
+            dimmed,
         );
+        staleness::paint_tag(ui, ui.max_rect(), Align2::RIGHT_TOP, freshness, None);
     }
 
     fn data_settings(&mut self) -> Vec<WidgetDataSetting<'_>> {
@@ -66,6 +78,7 @@ impl WidgetTrait for ValueDisplayWidget {
                 Some(centered_value::TEXT_SIZE_SETTING_WIDTH),
             ));
         }
+        settings.push(staleness::stale_after_setting(&mut self.stale_after_ms));
 
         settings
     }
@@ -77,13 +90,15 @@ impl WidgetTrait for ValueDisplayWidget {
 }
 
 impl ValueDisplayWidget {
-    fn value_text(&self, data_store: &DataStore) -> String {
-        let Some(stream) = self.stream else {
-            return "No stream".to_owned();
-        };
-
+    /// Returns the latest sample formatted for display.
+    ///
+    /// The returned tuple contains the sample's store-clock timestamp and its text.
+    /// Returns `Err` with a placeholder when no stream is selected or it has no samples yet.
+    fn latest_text(&self, data_store: &DataStore) -> Result<(f64, String), &'static str> {
+        let stream = self.stream.ok_or("No stream")?;
         data_store
             .latest(stream)
-            .map_or_else(|| "No data".to_owned(), |(_, value)| value.to_string())
+            .map(|(timestamp, value)| (timestamp, value.to_string()))
+            .ok_or("No data")
     }
 }

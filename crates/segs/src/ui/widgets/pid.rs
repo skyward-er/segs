@@ -14,7 +14,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     dataflow::{DataValue, StreamKey, preview::PreviewContext, store::DataStore},
-    ui::{widget_settings::WidgetDataSetting, widgets::WidgetTrait},
+    ui::{
+        components::staleness,
+        widget_settings::{WidgetDataSetting, WidgetSetting},
+        widgets::WidgetTrait,
+    },
 };
 
 /// Gap left between an existing diagram and one appended to it, in diagram units.
@@ -23,7 +27,7 @@ const APPEND_GAP: f32 = 10.0;
 /// Piping and instrumentation diagram showing live valve states and values.
 ///
 /// Stores only the diagram definition. Live state is derived from the [`DataStore`] on every frame.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PidWidget {
     /// Diagram elements in insertion order, which is also the paint order.
     elements: Vec<Element>,
@@ -31,6 +35,20 @@ pub struct PidWidget {
     connections: Vec<Connection>,
     /// Id given to the next added element, so ids are never reused within a diagram.
     next_element_id: u32,
+    /// Milliseconds without a new sample after which a symbol is dimmed and flagged stale.
+    stale_after_ms: i64,
+}
+
+impl Default for PidWidget {
+    /// Creates an empty diagram with the default stale threshold.
+    fn default() -> Self {
+        Self {
+            elements: Vec::new(),
+            connections: Vec::new(),
+            next_element_id: 0,
+            stale_after_ms: staleness::DEFAULT_STALE_AFTER_MS,
+        }
+    }
 }
 
 impl WidgetTrait for PidWidget {
@@ -48,6 +66,11 @@ impl WidgetTrait for PidWidget {
     /// Streams are bound per symbol inside the diagram editor.
     fn data_settings(&mut self) -> Vec<WidgetDataSetting<'_>> {
         Vec::new()
+    }
+
+    /// Returns the stale threshold, edited below the diagram editor button.
+    fn settings(&mut self) -> Vec<WidgetSetting<'_>> {
+        vec![staleness::stale_after_setting(&mut self.stale_after_ms)]
     }
 
     fn display_name(&self) -> &'static str {
@@ -564,23 +587,25 @@ impl MotorValveKind {
 }
 
 /// Returns the text shown by a value display: the latest value, rounded to `decimals` if set,
-/// followed by `unit`,
-/// or "No stream" / "No data" when there is nothing to show.
-fn value_text(stream: Option<StreamKey>, unit: &str, decimals: Option<u8>, data_store: &DataStore) -> String {
-    let Some(stream) = stream else {
-        return "No stream".to_owned();
-    };
-    let Some((_, value)) = data_store.latest(stream) else {
-        return "No data".to_owned();
-    };
+/// followed by `unit`.
+///
+/// Returns `Err` with "No stream" or "No data" when there is nothing to show.
+fn value_text(
+    stream: Option<StreamKey>,
+    unit: &str,
+    decimals: Option<u8>,
+    data_store: &DataStore,
+) -> Result<String, &'static str> {
+    let stream = stream.ok_or("No stream")?;
+    let (_, value) = data_store.latest(stream).ok_or("No data")?;
     let value = match decimals {
         Some(decimals) => format!("{value:.*}", usize::from(decimals)),
         None => value.to_string(),
     };
     if unit.is_empty() {
-        value
+        Ok(value)
     } else {
-        format!("{value} {unit}")
+        Ok(format!("{value} {unit}"))
     }
 }
 

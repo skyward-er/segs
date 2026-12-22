@@ -1,14 +1,15 @@
 use std::time::Duration;
 
-use ahash::HashMap;
-use egui::{CornerRadius, FontId, Frame, Label, Margin, Rect, RichText, ScrollArea, Sense, Ui, Vec2, pos2, vec2};
-use segs_memory::MemoryExt;
+use egui::{
+    Align2, CornerRadius, FontId, Frame, Label, Margin, Rect, RichText, ScrollArea, Sense, Ui, Vec2, pos2, vec2,
+};
 use segs_ui::style::CtxStyleExt;
 use serde::{Deserialize, Serialize};
 
 use crate::{
     dataflow::{StreamKey, store::DataStore},
     ui::{
+        components::staleness::{self, Freshness},
         widget_settings::{WidgetDataSetting, WidgetSetting},
         widgets::WidgetTrait,
     },
@@ -16,12 +17,10 @@ use crate::{
 
 const DEFAULT_TEXT_SIZE: i64 = 12;
 const HEADER_TEXT_SIZE_SCALE: f32 = 1.25;
-const DEFAULT_STALE_AFTER_SECONDS: f64 = 5.;
 const INNER_MARGIN: i8 = 2;
 const ROW_SPACING: f32 = 3.;
 const STALE_VALUE_HORIZONTAL_PADDING: f32 = 3.;
 const STALE_VALUE_VERTICAL_PADDING: f32 = 3.;
-const AGE_STATE_ID: &str = "message_viewer_age";
 
 /// Displays the latest values of selected streams in a borderless table.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -36,8 +35,8 @@ pub struct MessageViewerWidget {
     text_size: i64,
     /// Whether values are highlighted after no new samples have been received.
     show_stale_warning: bool,
-    /// Duration in seconds before highlighting a non-recent value.
-    stale_after: f64,
+    /// Milliseconds without a new sample before highlighting a value as stale.
+    stale_after_ms: i64,
 }
 
 impl Default for MessageViewerWidget {
@@ -49,21 +48,16 @@ impl Default for MessageViewerWidget {
             stream_names: Vec::new(),
             text_size: DEFAULT_TEXT_SIZE,
             show_stale_warning: true,
-            stale_after: DEFAULT_STALE_AFTER_SECONDS,
+            stale_after_ms: staleness::DEFAULT_STALE_AFTER_MS,
         }
     }
 }
 
 impl WidgetTrait for MessageViewerWidget {
     fn show(&self, ui: &mut Ui, data_store: &mut DataStore) {
-        // Restore display settings and age tracking for the selected streams
         let text_size = self.text_size as f32;
-        let stale_after = self.stale_after;
-        let age_state_id = ui.id().with(AGE_STATE_ID);
-        let now = ui.input(|input| input.time);
-        let mut age_state = ui.mem().get_temp_or_default::<AgeState>(age_state_id);
-        age_state.retain(&self.streams);
 
+        let widget_rect = ui.max_rect();
         Frame::new().inner_margin(ui.spacing().window_margin).show(ui, |ui| {
             // Draw the inset header outside the scroll area so it remains fixed
             if !self.header.is_empty() {
@@ -89,7 +83,6 @@ impl WidgetTrait for MessageViewerWidget {
 
             // Show the padded empty state without constructing grid geometry
             if self.streams.is_empty() {
-                ui.mem().insert_temp(age_state_id, age_state);
                 Frame::new().inner_margin(INNER_MARGIN).show(ui, |ui| {
                     ui.add(
                         Label::new(RichText::new("No fields selected").size(text_size).weak())
@@ -106,22 +99,24 @@ impl WidgetTrait for MessageViewerWidget {
                 value_galley: std::sync::Arc<egui::Galley>,
                 name_baseline: f32,
                 value_baseline: f32,
-                stale_age: Option<f64>,
+                freshness: Freshness,
             }
 
             // Initialize shared rendering resources and grid geometry accumulators
             let app_style = ui.app_style();
             let text_color = ui.visuals().text_color();
+            let weak_text_color = ui.visuals().weak_text_color();
             let timeout_fill = app_style.timeout_fill;
             let name_font = app_style.base_font_of(text_size);
             let value_font = FontId::monospace(text_size);
-            let mut next_repaint_seconds: Option<f64> = None;
             let mut name_width: f32 = 0.;
             let mut value_width: f32 = 0.;
             // Track the largest distance above the shared baseline, including badge padding
             let mut row_ascent: f32 = 0.;
             // Track the largest distance below the shared baseline, including badge padding
             let mut row_descent: f32 = 0.;
+            let mut stale_count = 0;
+            let mut oldest = Freshness::Fresh;
 
             // Prepare each selected stream and accumulate grid measurements in the same pass
             let rows = self
@@ -136,34 +131,32 @@ impl WidgetTrait for MessageViewerWidget {
                         .map(String::as_str)
                         .unwrap_or("Unavailable field");
                     let latest = data_store.latest(*stream);
-                    let value_text = latest
-                        .as_ref()
-                        .map(|(_, value)| value.to_string())
-                        .unwrap_or("No data".to_owned());
-
-                    // Update sample age state and determine stale highlighting and repaint timing
-                    let age = match latest.as_ref() {
-                        Some((timestamp, _)) => Some(age_state.observe(*stream, *timestamp, now)),
-                        None => {
-                            age_state.remove(*stream);
-                            None
-                        }
+                    let (value_text, value_color) = match latest.as_ref() {
+                        Some((_, value)) => (value.to_string(), text_color),
+                        None => ("No data".to_owned(), weak_text_color),
                     };
-                    let stale_age = age.filter(|age| self.show_stale_warning && *age >= stale_after);
-                    if self.show_stale_warning
-                        && let Some(age) = age
-                        && age < stale_after
-                    {
-                        let remaining = stale_after - age;
-                        next_repaint_seconds =
-                            Some(next_repaint_seconds.map_or(remaining, |current| current.min(remaining)));
+
+                    // Highlight values that have not been updated within the configured timeout
+                    let freshness = match latest.as_ref() {
+                        Some((timestamp, _)) if self.show_stale_warning => {
+                            staleness::freshness(ui, data_store, *timestamp, self.stale_after_ms)
+                        }
+                        _ => Freshness::Fresh,
+                    };
+
+                    // Keep the oldest stale value for the widget-level tag
+                    if freshness.is_stale() {
+                        stale_count += 1;
+                        if freshness.age() > oldest.age() {
+                            oldest = freshness;
+                        }
                     }
 
                     // Lay out both text columns and cache their typographic baselines
                     let name_galley = ui
                         .painter()
                         .layout_no_wrap(name.to_owned(), name_font.clone(), text_color);
-                    let value_galley = ui.painter().layout_no_wrap(value_text, value_font.clone(), text_color);
+                    let value_galley = ui.painter().layout_no_wrap(value_text, value_font.clone(), value_color);
                     let name_baseline = galley_baseline(&name_galley);
                     let value_baseline = galley_baseline(&value_galley);
                     let value_visual_bounds = galley_visual_vertical_bounds(&value_galley);
@@ -183,19 +176,10 @@ impl WidgetTrait for MessageViewerWidget {
                         value_galley,
                         name_baseline,
                         value_baseline,
-                        stale_age,
+                        freshness,
                     }
                 })
                 .collect::<Vec<_>>();
-
-            // Persist the updated age observations and schedule the nearest stale transition
-            ui.mem().insert_temp(age_state_id, age_state);
-
-            if let Some(seconds) = next_repaint_seconds
-                && let Ok(delay) = Duration::try_from_secs_f64(seconds)
-            {
-                ui.ctx().request_repaint_after(delay);
-            }
 
             // Finalize the shared row height and minimum unwrapped grid width
             let row_height = row_ascent + row_descent;
@@ -226,7 +210,7 @@ impl WidgetTrait for MessageViewerWidget {
                         );
 
                         // Paint and annotate stale values using their rendered glyph bounds
-                        if let Some(stale_age) = prepared_row.stale_age {
+                        if let Some(stale_age) = prepared_row.freshness.age() {
                             let visual_bounds = galley_visual_vertical_bounds(&prepared_row.value_galley);
                             let value_rect = Rect::from_min_max(
                                 pos2(
@@ -248,7 +232,11 @@ impl WidgetTrait for MessageViewerWidget {
                             if value_response.hovered() {
                                 ui.ctx().request_repaint_after(Duration::from_secs(1));
                             }
-                            value_response.on_hover_text(format_stale_age(stale_age));
+                            let link = match prepared_row.freshness {
+                                Freshness::NoLink { .. } => "No frames are being received. ",
+                                _ => "",
+                            };
+                            value_response.on_hover_text(format!("{link}{}", format_stale_age(stale_age)));
                         }
 
                         // Paint the prepared name and value text over the completed row background
@@ -257,6 +245,10 @@ impl WidgetTrait for MessageViewerWidget {
                             .galley(value_position, prepared_row.value_galley, text_color);
                     }
                 });
+
+            // Summarize stale rows in one tag above the scrolled content
+            let tooltip = format!("{stale_count} of {} values stale", self.streams.len());
+            staleness::paint_tag(ui, widget_rect, Align2::RIGHT_TOP, oldest, Some(tooltip));
         });
     }
 
@@ -284,14 +276,7 @@ impl WidgetTrait for MessageViewerWidget {
             WidgetSetting::checkbox("show_stale_warning", "Show stale warning", &mut self.show_stale_warning),
         ];
         if show_stale_after {
-            settings.push(WidgetSetting::float(
-                "stale_after",
-                "Stale after (s)",
-                &mut self.stale_after,
-                f64::from_bits(1)..=f64::MAX,
-                None,
-                None,
-            ));
+            settings.push(staleness::stale_after_setting(&mut self.stale_after_ms));
         }
 
         settings
@@ -304,44 +289,6 @@ impl WidgetTrait for MessageViewerWidget {
     fn default_size(&self) -> Vec2 {
         vec2(3., 2.)
     }
-}
-
-/// Tracks when this viewer first observed each current sample.
-#[derive(Clone, Default)]
-struct AgeState {
-    observations: HashMap<StreamKey, AgeObservation>,
-}
-
-impl AgeState {
-    fn retain(&mut self, streams: &[StreamKey]) {
-        self.observations.retain(|stream, _| streams.contains(stream));
-    }
-
-    fn observe(&mut self, stream: StreamKey, timestamp: f64, now: f64) -> f64 {
-        let observation = self.observations.entry(stream).or_insert(AgeObservation {
-            timestamp,
-            observed_at: now,
-        });
-        if observation.timestamp.to_bits() != timestamp.to_bits() {
-            *observation = AgeObservation {
-                timestamp,
-                observed_at: now,
-            };
-        }
-
-        (now - observation.observed_at).max(0.)
-    }
-
-    fn remove(&mut self, stream: StreamKey) {
-        self.observations.remove(&stream);
-    }
-}
-
-/// One sample timestamp and the UI time when it was first observed.
-#[derive(Clone, Copy)]
-struct AgeObservation {
-    timestamp: f64,
-    observed_at: f64,
 }
 
 /// Returns the first text row's baseline relative to the galley's top edge.
@@ -397,22 +344,12 @@ mod tests {
             stream_names: vec!["Altitude".to_owned()],
             text_size: 18,
             show_stale_warning: false,
-            stale_after: 2.5,
+            stale_after_ms: 2500,
         };
 
         let json = serde_json::to_string(&widget).unwrap();
         let restored: MessageViewerWidget = serde_json::from_str(&json).unwrap();
 
         assert_eq!(restored, widget);
-    }
-
-    #[test]
-    fn age_resets_when_the_observed_sample_changes() {
-        let stream = stream_key(0, 0);
-        let mut state = AgeState::default();
-
-        assert_eq!(state.observe(stream, 1., 10.), 0.);
-        assert_eq!(state.observe(stream, 1., 12.5), 2.5);
-        assert_eq!(state.observe(stream, 2., 12.5), 0.);
     }
 }

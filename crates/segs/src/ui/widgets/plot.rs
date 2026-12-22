@@ -1,6 +1,6 @@
 use std::ops::RangeInclusive;
 
-use egui::{Color32, Id, Stroke, Ui};
+use egui::{Align2, Color32, Id, Stroke, Ui};
 use segs_memory::MemoryExt;
 use segs_plot::{HoverPosition, format_number, mapped_line};
 use segs_ui::widgets::plot::{LineSettings, PlotOptions, plot_widget};
@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     dataflow::{DataPoint, DataStream, StreamKey, store::DataStore},
     ui::{
+        components::staleness,
         widget_settings::{WidgetDataSetting, WidgetSetting},
         widgets::WidgetTrait,
     },
@@ -47,6 +48,8 @@ pub struct PlotWidget {
     y_min: f64,
     /// Configured upper vertical bound used when automatic bounds are disabled.
     y_max: f64,
+    /// Milliseconds without a new sample after which the plot is tagged stale.
+    stale_after_ms: i64,
 }
 
 impl Default for PlotWidget {
@@ -62,6 +65,7 @@ impl Default for PlotWidget {
             auto_y_bounds: true,
             y_min: DEFAULT_Y_MIN,
             y_max: DEFAULT_Y_MAX,
+            stale_after_ms: staleness::DEFAULT_STALE_AFTER_MS,
         }
     }
 }
@@ -93,7 +97,7 @@ impl WidgetTrait for PlotWidget {
             .then(|| persistent_label(self.stream, &self.stream_name, stream));
 
         // Select a statically dispatched mapper for the borrowed numeric stream
-        match stream {
+        let response = match stream {
             Some(DataStream::F64(points)) => {
                 plot_widget(
                     ui,
@@ -155,6 +159,12 @@ impl WidgetTrait for PlotWidget {
                 plot_widget(ui, plot_id, &options, persistent_label.as_deref(), hover_label, |_| {})
             }
         };
+
+        // Tag the plot area once the stream stops updating
+        if let Some(timestamp) = latest_timestamp {
+            let freshness = staleness::freshness(ui, data_store, timestamp, self.stale_after_ms);
+            staleness::paint_tag(ui, response.rect, Align2::LEFT_TOP, freshness, None);
+        }
     }
 
     fn data_settings(&mut self) -> Vec<WidgetDataSetting<'_>> {
@@ -198,6 +208,7 @@ impl WidgetTrait for PlotWidget {
                 WidgetSetting::float("y_max", "Y maximum", &mut self.y_max, f64::MIN..=f64::MAX, None, None),
             ]);
         }
+        settings.push(staleness::stale_after_setting(&mut self.stale_after_ms));
 
         settings
     }

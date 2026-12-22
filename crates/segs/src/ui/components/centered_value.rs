@@ -1,7 +1,7 @@
 use egui::{Align, Color32, FontId, Ui, Vec2, pos2};
 use segs_ui::style::CtxStyleExt;
 
-use super::auto_size;
+use super::{auto_size, staleness};
 
 /// Default fixed value text size in logical points.
 pub const DEFAULT_TEXT_SIZE: i64 = 32;
@@ -19,6 +19,8 @@ const AUTO_SIZE_MARGIN_RATIO: f32 = 0.05;
 /// `fill` paints an opaque background over the whole container and switches
 /// both lines to black or white, whichever contrasts more with it.
 /// `reserve_empty_label` preserves the label line when `label` is empty.
+/// `dimmed` fades the value line and the background so placeholders such as
+/// "No data" or stale readings are not mistaken for live values.
 #[expect(clippy::too_many_arguments)]
 pub fn show(
     ui: &Ui,
@@ -29,6 +31,7 @@ pub fn show(
     auto_size: bool,
     text_size: i64,
     reserve_empty_label: bool,
+    dimmed: bool,
 ) {
     // Resolve the shared text size against the caller's stable sizing input
     let container = ui.max_rect();
@@ -42,15 +45,24 @@ pub fn show(
 
     // Paint the optional background and keep both lines legible against it
     let painter = ui.painter();
-    let (label_color, value_color) = match fill {
+    let (label_color, mut value_color) = match fill {
         Some(fill) => {
-            let fill = fill.to_opaque();
+            let fill = if dimmed {
+                staleness::dim_fill(ui, fill)
+            } else {
+                fill.to_opaque()
+            };
             painter.rect_filled(container, 0., fill);
             let foreground = contrasting_text(fill);
             (foreground.gamma_multiply(0.8), foreground)
         }
         None => (ui.visuals().weak_text_color(), ui.visuals().text_color()),
     };
+
+    // Dim placeholder and stale values so they are never mistaken for a live reading
+    if dimmed {
+        value_color = staleness::dim(ui, value_color);
+    }
 
     // Lay out only visible lines using reusable raster sizes for automatic text
     let mut label_galley = has_label.then(|| {

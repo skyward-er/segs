@@ -13,6 +13,7 @@ use crate::{
         components::{
             centered_value,
             mapping_table::{self, IntegerTextMapping},
+            staleness,
             state_transitions::{self, StateTransition},
         },
         widget_settings::{ComboBoxOption, WidgetDataSetting, WidgetSetting},
@@ -39,6 +40,8 @@ pub struct StateMachineWidget {
     auto_size: bool,
     /// Fixed text size in logical points when automatic sizing is disabled.
     text_size: i64,
+    /// Milliseconds without a new sample after which the states are dimmed and tagged stale.
+    stale_after_ms: i64,
 }
 
 impl Default for StateMachineWidget {
@@ -52,6 +55,7 @@ impl Default for StateMachineWidget {
             active_color: Color32::from_rgb(35, 100, 190),
             auto_size: true,
             text_size: centered_value::DEFAULT_TEXT_SIZE,
+            stale_after_ms: staleness::DEFAULT_STALE_AFTER_MS,
         }
     }
 }
@@ -94,6 +98,7 @@ impl WidgetTrait for StateMachineWidget {
                 Some(centered_value::TEXT_SIZE_SETTING_WIDTH),
             ));
         }
+        settings.push(staleness::stale_after_setting(&mut self.stale_after_ms));
         settings.push(WidgetSetting::StateTransitions {
             id: "states",
             label: "States",
@@ -186,7 +191,16 @@ impl StateMachineWidget {
         let active_index = active
             .as_ref()
             .ok()
-            .and_then(|value| states.iter().position(|state| state.0 == *value));
+            .and_then(|(_, value)| states.iter().position(|state| state.0 == *value));
+
+        // Dim every state while telemetry is unavailable or has stopped updating
+        let (freshness, dimmed) = match active {
+            Ok((timestamp, _)) => {
+                let freshness = staleness::freshness(ui, context.data_store, timestamp, self.stale_after_ms);
+                (freshness, freshness.is_stale())
+            }
+            Err(_) => (staleness::Freshness::Fresh, true),
+        };
 
         // Index first-occurrence outgoing commands once instead of scanning per destination
         let mut outgoing = HashMap::new();
@@ -222,9 +236,20 @@ impl StateMachineWidget {
             let cell = Rect::from_min_size(bounds.min + offset, cell_size);
             let selected = active_index == Some(index);
             let foreground = if selected {
-                let fill = self.active_color.to_opaque();
+                let fill = if dimmed {
+                    staleness::dim_fill(ui, self.active_color)
+                } else {
+                    self.active_color.to_opaque()
+                };
                 painter.rect_filled(cell, 0., fill);
-                centered_value::contrasting_text(fill)
+                let foreground = centered_value::contrasting_text(fill);
+                if dimmed {
+                    staleness::dim(ui, foreground)
+                } else {
+                    foreground
+                }
+            } else if dimmed {
+                ui.visuals().weak_text_color()
             } else {
                 ui.visuals().text_color()
             };
@@ -249,14 +274,20 @@ impl StateMachineWidget {
                 painter.line_segment(line, separator);
             }
         }
+        staleness::paint_tag(ui, bounds, Align2::RIGHT_TOP, freshness, None);
         ui.data_mut(|data| data.insert_temp(runtime_id, runtime));
     }
 
     /// Returns the latest integer state, or a user-facing reason telemetry is unavailable.
-    fn current_value(&self, store: &DataStore) -> Result<i64, String> {
+    ///
+    /// The returned tuple contains the sample's store-clock timestamp and the state value.
+    fn current_value(&self, store: &DataStore) -> Result<(f64, i64), String> {
         let key = self.stream.ok_or("No stream")?;
         match store.stream(key).ok_or("No data")? {
-            DataStream::I64(points) => points.last().map(|point| point.value).ok_or_else(|| "No data".into()),
+            DataStream::I64(points) => points
+                .last()
+                .map(|point| (point.timestamp, point.value))
+                .ok_or_else(|| "No data".into()),
             _ => Err("Expected integer stream".into()),
         }
     }

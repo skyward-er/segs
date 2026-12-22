@@ -6,12 +6,15 @@
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::PidWidget;
-use crate::layout::CURRENT_LAYOUT_SCHEMA;
+use crate::{layout::CURRENT_LAYOUT_SCHEMA, ui::components::staleness};
 
 /// Marks a file as a SEGS v2 P&ID export.
 const FORMAT: &str = "segs-pid";
+/// Layout schema that added the diagram's stale threshold.
+const STALE_THRESHOLD_SCHEMA: u32 = 11;
 
 /// Writes `diagram` to `path` as JSON.
 ///
@@ -28,9 +31,8 @@ pub(super) fn export(path: &Path, diagram: &PidWidget) -> Result<(), String> {
 
 /// Reads a diagram exported with [`export`] and appends it to `diagram`.
 ///
-/// Files from older layout schemas are read as they are, since the P&ID wire format has not
-/// changed since the widget was added in schema 9. A change to that format must convert older
-/// files here before decoding them.
+/// Files from before schema 11 lack the stale threshold, which is filled in before decoding.
+/// Any later change to the P&ID wire format must convert older files here as well.
 ///
 /// Returns the number of symbols added, or a readable error when the file cannot be read,
 /// is not a P&ID export, or was written by a newer version; on error `diagram` is unchanged.
@@ -49,7 +51,16 @@ pub(super) fn import(path: &Path, diagram: &mut PidWidget) -> Result<usize, Stri
         ));
     }
 
-    let file: ImportFile = serde_json::from_str(&text).map_err(|error| format!("Damaged P&ID file: {error}"))?;
+    // Fill in the stale threshold missing from older files, which appending does not use
+    let mut file: Value = serde_json::from_str(&text).map_err(|error| format!("Damaged P&ID file: {error}"))?;
+    if header.schema_version < STALE_THRESHOLD_SCHEMA
+        && let Some(diagram) = file.get_mut("diagram").and_then(Value::as_object_mut)
+    {
+        diagram
+            .entry("stale_after_ms")
+            .or_insert(staleness::DEFAULT_STALE_AFTER_MS.into());
+    }
+    let file: ImportFile = serde_json::from_value(file).map_err(|error| format!("Damaged P&ID file: {error}"))?;
     let elements = file.diagram.elements.len();
     diagram.append(file.diagram);
     Ok(elements)

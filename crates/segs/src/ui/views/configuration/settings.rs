@@ -31,13 +31,12 @@ pub fn show(ui: &mut Ui, widget: Option<&mut WidgetData>, adapter: Option<&DataA
         return;
     };
 
-    // P&ID diagrams are edited in their own modal instead of the settings list
+    // P&ID diagrams are edited in their own modal, above their remaining settings
     if let WidgetVariant::Pid(pid) = &widget.variant {
         if ui.button("Edit diagram").clicked() {
             PidEditor::open(ui.ctx(), widget.id, pid);
         }
         ui.weak("You can also double-click the widget.");
-        return;
     }
 
     let widget_id = widget.id;

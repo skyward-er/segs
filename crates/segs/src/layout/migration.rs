@@ -47,6 +47,7 @@ pub(super) fn migrate(bytes: &[u8]) -> Result<MigratedLayout, LayoutMigrationErr
             v6::NEXT_SCHEMA_VERSION => v7::migrate(&mut value),
             v7::NEXT_SCHEMA_VERSION => v8::migrate(&mut value),
             v8::NEXT_SCHEMA_VERSION => v9::migrate(&mut value),
+            v9::NEXT_SCHEMA_VERSION => v10::migrate(&mut value),
             _ => return Err(LayoutMigrationError::UnsupportedSchema(header.slug)),
         };
     }
@@ -394,6 +395,65 @@ mod v9 {
     }
 }
 
+/// Migration from layout schema v10 to v11.
+mod v10 {
+    use serde_json::{Map, Value};
+
+    /// Schema version adding a millisecond stale threshold to every telemetry widget.
+    pub const NEXT_SCHEMA_VERSION: u32 = 11;
+    /// Threshold given to widgets that had no stale detection before.
+    const DEFAULT_STALE_AFTER_MS: i64 = 1000;
+    /// Variants that gain a stale threshold without having one before.
+    const NEW_THRESHOLD_VARIANTS: [&str; 5] = ["ValueDisplay", "MappedValue", "StateMachine", "Pid", "Plot"];
+
+    /// Adds `stale_after_ms` and converts the message viewer's seconds threshold to it.
+    ///
+    /// Returns the next schema version. Existing message viewer thresholds keep
+    /// their duration, rounded to whole milliseconds and at least one millisecond.
+    pub(super) fn migrate(layout: &mut Value) -> u32 {
+        // Add or convert the threshold on every telemetry widget
+        if let Some(widgets) = layout.get_mut("widgets").and_then(Value::as_array_mut) {
+            for widget in widgets {
+                let Some(variant) = widget.get_mut("variant").and_then(Value::as_object_mut) else {
+                    continue;
+                };
+                for name in NEW_THRESHOLD_VARIANTS {
+                    if let Some(widget) = variant.get_mut(name).and_then(Value::as_object_mut) {
+                        widget.entry("stale_after_ms").or_insert(DEFAULT_STALE_AFTER_MS.into());
+                    }
+                }
+                if let Some(message_viewer) = variant.get_mut("MessageViewer").and_then(Value::as_object_mut) {
+                    convert_seconds_threshold(message_viewer);
+                }
+            }
+        }
+
+        // Mark the document ready for current deserialization
+        if let Some(layout) = layout.as_object_mut() {
+            layout.insert("schema_version".to_owned(), NEXT_SCHEMA_VERSION.into());
+        }
+
+        NEXT_SCHEMA_VERSION
+    }
+
+    /// Replaces the seconds `stale_after` field with its whole-millisecond equivalent.
+    fn convert_seconds_threshold(message_viewer: &mut Map<String, Value>) {
+        let Some(seconds) = message_viewer.remove("stale_after") else {
+            message_viewer
+                .entry("stale_after_ms")
+                .or_insert(DEFAULT_STALE_AFTER_MS.into());
+            return; // Already in the current shape
+        };
+        let milliseconds = seconds
+            .as_f64()
+            .filter(|seconds| seconds.is_finite())
+            .map_or(DEFAULT_STALE_AFTER_MS, |seconds| {
+                ((seconds * 1000.).round() as i64).max(1)
+            });
+        message_viewer.insert("stale_after_ms".to_owned(), milliseconds.into());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use egui::{Rect, pos2, vec2};
@@ -402,7 +462,9 @@ mod tests {
     use super::*;
     use crate::ui::{
         grid::GRect,
-        widgets::{MappedValueWidget, MessageViewerWidget, PlotWidget, ValueDisplayWidget},
+        widgets::{
+            MappedValueWidget, MessageViewerWidget, PidWidget, PlotWidget, StateMachineWidget, ValueDisplayWidget,
+        },
     };
 
     #[test]
@@ -415,6 +477,8 @@ mod tests {
         layout.add_widget(MessageViewerWidget::default().into(), rect);
         layout.add_widget(ValueDisplayWidget::default().into(), rect);
         layout.add_widget(MappedValueWidget::default().into(), rect);
+        layout.add_widget(StateMachineWidget::default().into(), rect);
+        layout.add_widget(PidWidget::default().into(), rect);
         let mut value = serde_json::to_value(&layout).unwrap();
         value["schema_version"] = FIRST_LAYOUT_SCHEMA.into();
 
@@ -481,7 +545,8 @@ mod tests {
         assert_eq!(invalid_plot["show_latest_value"], true);
         let message_viewer = migrated_value.pointer("/widgets/2/variant/MessageViewer").unwrap();
         assert_eq!(message_viewer["text_size"], 19);
-        assert_eq!(message_viewer["stale_after"], 5.);
+        assert_eq!(message_viewer["stale_after_ms"], 5000);
+        assert!(message_viewer.get("stale_after").is_none());
         let value_display = migrated_value.pointer("/widgets/3/variant/ValueDisplay").unwrap();
         assert_eq!(value_display["text_size"], 2);
 
@@ -515,5 +580,37 @@ mod tests {
         expected["schema_version"] = CURRENT_LAYOUT_SCHEMA.into();
         assert_eq!(upgraded.persisted_schema_version, 9);
         assert_eq!(serde_json::to_value(upgraded.layout).unwrap(), expected);
+
+        // Strip the v11 thresholds and restore the message viewer's seconds field
+        let mut previous = migrated_value.clone();
+        previous["schema_version"] = 10.into();
+        for widget in previous["widgets"].as_array_mut().unwrap() {
+            for variant in widget["variant"].as_object_mut().unwrap().values_mut() {
+                variant.as_object_mut().unwrap().remove("stale_after_ms");
+            }
+        }
+        previous["widgets"][2]["variant"]["MessageViewer"]["stale_after"] = 2.5.into();
+
+        // Verify every telemetry widget gains a threshold and the viewer keeps its duration
+        let upgraded = migrate(&serde_json::to_vec(&previous).unwrap()).unwrap();
+        let upgraded_value = serde_json::to_value(&upgraded.layout).unwrap();
+        assert_eq!(upgraded.persisted_schema_version, 10);
+        assert_eq!(upgraded.layout.schema_version, CURRENT_LAYOUT_SCHEMA);
+        let message_viewer = &upgraded_value["widgets"][2]["variant"]["MessageViewer"];
+        assert_eq!(message_viewer["stale_after_ms"], 2500);
+        assert!(message_viewer.get("stale_after").is_none());
+        for (index, variant) in [
+            (0, "Plot"),
+            (1, "Plot"),
+            (3, "ValueDisplay"),
+            (4, "MappedValue"),
+            (5, "StateMachine"),
+            (6, "Pid"),
+        ] {
+            assert_eq!(
+                upgraded_value["widgets"][index]["variant"][variant]["stale_after_ms"],
+                1000
+            );
+        }
     }
 }

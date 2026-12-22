@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use ahash::HashMap;
 
 use crate::dataflow::{Command, CommandId, CommandSequence, CommandStatus, DataStream, DataValue, StreamKey};
@@ -6,8 +8,11 @@ use crate::dataflow::{Command, CommandId, CommandSequence, CommandStatus, DataSt
 ///
 /// Data adapters will update this store with new data points as they are processed.
 /// UI will read from this store to display information to the user.
-#[derive(Default)]
 pub struct DataStore {
+    /// Origin of the clock that every sample timestamp is measured from.
+    pub(super) clock_origin: Instant,
+    /// Store-clock time of the most recent frame received from any source.
+    pub(super) last_received: Option<f64>,
     /// Processed data streams.
     pub(super) streams: HashMap<StreamKey, DataStream>,
     /// Commands sequences, either pending response or completed.
@@ -18,9 +23,39 @@ pub struct DataStore {
     next_outgoing_index: u64,
 }
 
+impl Default for DataStore {
+    /// Creates an empty store whose sample clock starts now.
+    fn default() -> Self {
+        Self {
+            clock_origin: Instant::now(),
+            last_received: None,
+            streams: HashMap::default(),
+            commands: Vec::new(),
+            next_command_id: 0,
+            next_outgoing_index: 0,
+        }
+    }
+}
+
 impl DataStore {
     pub fn new() -> Self {
         Default::default()
+    }
+
+    /// Returns the current time on the store's sample clock.
+    ///
+    /// The value is in seconds and is directly comparable with sample timestamps,
+    /// which adapters record from this same clock so they stay monotonic across
+    /// adapter changes.
+    pub fn now(&self) -> f64 {
+        self.clock_origin.elapsed().as_secs_f64()
+    }
+
+    /// Returns the store-clock time in seconds of the most recent frame from any source.
+    ///
+    /// Returns `None` when no adapter has delivered a frame into this store yet.
+    pub fn last_received(&self) -> Option<f64> {
+        self.last_received
     }
 
     /// Returns the complete stream associated with `key`.
@@ -30,7 +65,7 @@ impl DataStore {
 
     /// Returns the most recent sample in the stream associated with `key`.
     ///
-    /// The returned tuple contains the adapter-relative timestamp in seconds
+    /// The returned tuple contains the store-clock timestamp in seconds
     /// followed by the sample value. `None` means the stream is absent or has
     /// no samples.
     pub fn latest(&self, key: StreamKey) -> Option<(f64, DataValue)> {

@@ -37,6 +37,12 @@ impl PreviewContext {
     pub fn new() -> Self {
         // Keep sample identities confined to a store that never receives adapter data
         let mut data_store = DataStore::new();
+        let started_at = Instant::now();
+
+        // Align the store clock with the synthetic history so the newest sample reads as current
+        data_store.clock_origin = started_at
+            .checked_sub(Duration::from_secs_f64(HISTORY_SECONDS))
+            .unwrap_or(started_at);
         let numeric_stream = StreamKey {
             source_key: SourceKey(0),
             data_key: DataKey(0),
@@ -62,7 +68,7 @@ impl PreviewContext {
 
         Self {
             data_store,
-            started_at: Instant::now(),
+            started_at,
             numeric_index,
             integer_index: 0,
             numeric_stream,
@@ -81,7 +87,8 @@ impl PreviewContext {
         let target_integer_index = (elapsed * INTEGER_UPDATE_HZ).floor() as u64;
 
         // Extend the rolling numeric history only when one or more samples are due
-        if target_numeric_index > self.numeric_index {
+        let numeric_due = target_numeric_index > self.numeric_index;
+        if numeric_due {
             let Some(DataStream::F64(points)) = self.data_store.streams.get_mut(&self.numeric_stream) else {
                 unreachable!("preview numeric stream must remain floating-point");
             };
@@ -97,13 +104,13 @@ impl PreviewContext {
             self.numeric_index = target_numeric_index;
         }
 
-        // Replace the single integer state only when its slower sample is due
-        if target_integer_index > self.integer_index {
+        // Resend the integer state with every numeric sample so previews never look stale
+        if numeric_due || target_integer_index > self.integer_index {
             let Some(DataStream::I64(points)) = self.data_store.streams.get_mut(&self.integer_stream) else {
                 unreachable!("preview integer stream must remain integer");
             };
             points[0] = DataPoint {
-                timestamp: HISTORY_SECONDS + target_integer_index as f64 / INTEGER_UPDATE_HZ,
+                timestamp: target_numeric_index as f64 / NUMERIC_UPDATE_HZ,
                 value: (target_integer_index % 3) as i64,
             };
             self.integer_index = target_integer_index;

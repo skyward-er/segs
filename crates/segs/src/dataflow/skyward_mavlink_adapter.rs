@@ -62,7 +62,6 @@ pub struct SkywardMavlinkAdapter {
     /// Cached protocol descriptor
     /// TODO: move caching logic to [DataAdapterInstance]
     protocol: ProtocolDescriptor,
-    created_at: Instant,
     /// Background CSV logger for received MAVLink frames.
     #[cfg(feature = "skyward-mavlink-logging")]
     logger: Option<logging::MessageLogger>,
@@ -246,7 +245,6 @@ impl DataAdapter for SkywardMavlinkAdapter {
             ack_message_id,
             wack_message_id,
             nack_message_id,
-            created_at,
             #[cfg(feature = "skyward-mavlink-logging")]
             logger: Some(logger),
         })
@@ -268,6 +266,11 @@ impl DataAdapter for SkywardMavlinkAdapter {
             }
 
             processed += 1;
+        }
+
+        // Any received frame proves the link is alive
+        if processed > 0 {
+            data_store.last_received = Some(data_store.now());
         }
 
         processed > 0
@@ -423,7 +426,7 @@ impl SkywardMavlinkAdapter {
     fn handle_message(&mut self, frame: MavFrame, data_store: &mut DataStore) {
         let MavFrame { header, message, .. } = frame;
 
-        let timestamp = Instant::now().duration_since(self.created_at).as_secs_f64();
+        let timestamp = data_store.now();
 
         let Some(message_info) = self.profile.messages.get(&message.id) else {
             eprintln!(
