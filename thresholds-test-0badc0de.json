@@ -1,0 +1,359 @@
+{
+  "schema_version": 12,
+  "slug": "thresholds-test-0badc0de",
+  "name": "thresholds test",
+  "created_at": "2026-12-22T20:00:00Z",
+  "modified_at": "2026-12-22T20:17:27.050887989Z",
+  "widgets": [
+    {
+      "id": 1001,
+      "grect": {
+        "min": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "max": {
+          "x": 3.0,
+          "y": 2.0
+        }
+      },
+      "variant": {
+        "ValueDisplay": {
+          "label": "ch0 (-3..3)",
+          "stream": {
+            "source_key": 1,
+            "data_key": 2531619466208434743
+          },
+          "auto_size": true,
+          "text_size": 32,
+          "stale_after_ms": 1000,
+          "thresholds": {
+            "lower_enabled": true,
+            "lower": -3.0,
+            "upper_enabled": true,
+            "upper": 3.0
+          }
+        }
+      }
+    },
+    {
+      "id": 1002,
+      "grect": {
+        "min": {
+          "x": 0.0,
+          "y": 2.0
+        },
+        "max": {
+          "x": 3.0,
+          "y": 4.0
+        }
+      },
+      "variant": {
+        "ValueDisplay": {
+          "label": "ch1 (upper 2)",
+          "stream": {
+            "source_key": 1,
+            "data_key": 464181939738049717
+          },
+          "auto_size": true,
+          "text_size": 32,
+          "stale_after_ms": 1000,
+          "thresholds": {
+            "lower_enabled": false,
+            "lower": 0.0,
+            "upper_enabled": true,
+            "upper": 2.0
+          }
+        }
+      }
+    },
+    {
+      "id": 1003,
+      "grect": {
+        "min": {
+          "x": 3.0,
+          "y": 0.0
+        },
+        "max": {
+          "x": 8.0,
+          "y": 4.0
+        }
+      },
+      "variant": {
+        "Plot": {
+          "stream": {
+            "source_key": 1,
+            "data_key": 2531619466208434743
+          },
+          "stream_name": "channel_0",
+          "show_latest_value": true,
+          "line_color": [
+            0,
+            0,
+            255,
+            255
+          ],
+          "line_width": 1.5,
+          "history_seconds": 30.0,
+          "auto_y_bounds": true,
+          "y_min": 0.0,
+          "y_max": 1.0,
+          "stale_after_ms": 1000,
+          "thresholds": {
+            "lower_enabled": true,
+            "lower": -3.0,
+            "upper_enabled": true,
+            "upper": 3.0
+          }
+        }
+      }
+    },
+    {
+      "id": 1004,
+      "grect": {
+        "min": {
+          "x": 0.0,
+          "y": 4.0
+        },
+        "max": {
+          "x": 4.0,
+          "y": 8.0
+        }
+      },
+      "variant": {
+        "MessageViewer": {
+          "header": "ADC (per stream)",
+          "streams": [
+            {
+              "source_key": 1,
+              "data_key": 2531619466208434743
+            },
+            {
+              "source_key": 1,
+              "data_key": 464181939738049717
+            },
+            {
+              "source_key": 1,
+              "data_key": 12846688866483973666
+            },
+            {
+              "source_key": 1,
+              "data_key": 10879007019425985216
+            },
+            {
+              "source_key": 1,
+              "data_key": 3511944124115549889
+            },
+            {
+              "source_key": 1,
+              "data_key": 6477979950068261919
+            },
+            {
+              "source_key": 1,
+              "data_key": 14721920719200653916
+            },
+            {
+              "source_key": 1,
+              "data_key": 10722223544003363071
+            }
+          ],
+          "stream_names": [
+            "channel_0",
+            "channel_1",
+            "channel_2",
+            "channel_3",
+            "channel_4",
+            "channel_5",
+            "channel_6",
+            "channel_7"
+          ],
+          "text_size": 12,
+          "show_stale_warning": true,
+          "stale_after_ms": 1000,
+          "stream_thresholds": [
+            {
+              "stream": {
+                "source_key": 1,
+                "data_key": 2531619466208434743
+              },
+              "thresholds": {
+                "lower_enabled": false,
+                "lower": 0.0,
+                "upper_enabled": true,
+                "upper": 3.0
+              }
+            },
+            {
+              "stream": {
+                "source_key": 1,
+                "data_key": 464181939738049717
+              },
+              "thresholds": {
+                "lower_enabled": true,
+                "lower": -4.1,
+                "upper_enabled": false,
+                "upper": 0.0
+              }
+            },
+            {
+              "stream": {
+                "source_key": 1,
+                "data_key": 12846688866483973666
+              },
+              "thresholds": {
+                "lower_enabled": true,
+                "lower": -4.0,
+                "upper_enabled": true,
+                "upper": 4.0
+              }
+            },
+            {
+              "stream": {
+                "source_key": 1,
+                "data_key": 10879007019425985216
+              },
+              "thresholds": {
+                "lower_enabled": false,
+                "lower": 0.0,
+                "upper_enabled": false,
+                "upper": 0.0
+              }
+            },
+            {
+              "stream": {
+                "source_key": 1,
+                "data_key": 3511944124115549889
+              },
+              "thresholds": {
+                "lower_enabled": true,
+                "lower": -1.0,
+                "upper_enabled": true,
+                "upper": 3.9
+              }
+            },
+            {
+              "stream": {
+                "source_key": 1,
+                "data_key": 6477979950068261919
+              },
+              "thresholds": {
+                "lower_enabled": false,
+                "lower": 0.0,
+                "upper_enabled": true,
+                "upper": 4.5
+              }
+            },
+            {
+              "stream": {
+                "source_key": 1,
+                "data_key": 14721920719200653916
+              },
+              "thresholds": {
+                "lower_enabled": true,
+                "lower": -1.4,
+                "upper_enabled": false,
+                "upper": 0.0
+              }
+            },
+            {
+              "stream": {
+                "source_key": 1,
+                "data_key": 10722223544003363071
+              },
+              "thresholds": {
+                "lower_enabled": false,
+                "lower": 0.0,
+                "upper_enabled": false,
+                "upper": 0.0
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": 1005,
+      "grect": {
+        "min": {
+          "x": 4.0,
+          "y": 4.0
+        },
+        "max": {
+          "x": 8.0,
+          "y": 8.0
+        }
+      },
+      "variant": {
+        "Pid": {
+          "elements": [
+            {
+              "id": 0,
+              "pos": {
+                "x": 0.0,
+                "y": 0.0
+              },
+              "rotation": "Deg0",
+              "symbol": {
+                "ValueDisplay": {
+                  "stream": {
+                    "source_key": 1,
+                    "data_key": 2531619466208434743
+                  },
+                  "unit": "V",
+                  "size": {
+                    "x": 10.0,
+                    "y": 4.0
+                  },
+                  "color": null,
+                  "decimals": 2,
+                  "thresholds": {
+                    "lower_enabled": true,
+                    "lower": -3.0,
+                    "upper_enabled": true,
+                    "upper": 3.0
+                  }
+                }
+              }
+            },
+            {
+              "id": 1,
+              "pos": {
+                "x": 0.0,
+                "y": 6.0
+              },
+              "rotation": "Deg0",
+              "symbol": {
+                "ValueDisplay": {
+                  "stream": {
+                    "source_key": 1,
+                    "data_key": 12846688866483973666
+                  },
+                  "unit": "V",
+                  "size": {
+                    "x": 10.0,
+                    "y": 4.0
+                  },
+                  "color": null,
+                  "decimals": 2,
+                  "thresholds": {
+                    "lower_enabled": false,
+                    "lower": 0.0,
+                    "upper_enabled": false,
+                    "upper": 0.0
+                  }
+                }
+              }
+            }
+          ],
+          "connections": [],
+          "next_element_id": 2,
+          "stale_after_ms": 1000
+        }
+      }
+    }
+  ],
+  "grid_settings": {
+    "cols": 8,
+    "rows": 8
+  }
+}
