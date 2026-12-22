@@ -1,11 +1,11 @@
 use std::time::Duration;
 
-use egui::{Align2, Color32, CornerRadius, FontId, Rect, Sense, Ui, vec2};
+use egui::{Align2, Color32, Rect, Ui};
 use segs_ui::style::CtxStyleExt;
 
 use crate::{
     dataflow::store::DataStore,
-    ui::{components::centered_value, widget_settings::WidgetSetting},
+    ui::{components::tag, widget_settings::WidgetSetting},
 };
 
 /// Default milliseconds without a new sample after which a value counts as stale.
@@ -13,11 +13,6 @@ pub const DEFAULT_STALE_AFTER_MS: i64 = 1000;
 const STALE_AFTER_STEP_MS: i64 = 100;
 const MAX_STALE_AFTER_MS: i64 = 3_600_000;
 const STALE_AFTER_SETTING_WIDTH: f32 = 96.;
-const TAG_MARGIN: f32 = 4.;
-const TAG_PADDING: f32 = 3.;
-const TAG_HEIGHT_RATIO: f32 = 0.18;
-const MIN_TAG_FONT_SIZE: f32 = 9.;
-const MAX_TAG_FONT_SIZE: f32 = 13.;
 
 /// How recent a displayed sample is relative to a widget's stale threshold.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -121,36 +116,17 @@ pub fn stale_after_setting(stale_after_ms: &mut i64) -> WidgetSetting<'_> {
 ///
 /// Does nothing while the sample is fresh or when `rect` is too small to hold the
 /// tag. `tooltip` overrides the default hover explanation.
-pub fn paint_tag(ui: &Ui, rect: Rect, align: Align2, freshness: Freshness, tooltip: Option<String>) {
-    let Some(text) = freshness.tag() else {
-        return;
+///
+/// Returns the painted tag's screen rect, so other tags in the same corner can stack
+/// below it, or `None` when nothing was painted.
+pub fn paint_tag(ui: &Ui, rect: Rect, align: Align2, freshness: Freshness, tooltip: Option<String>) -> Option<Rect> {
+    let text = freshness.tag()?;
+    let tooltip = tooltip.or_else(|| freshness.description())?;
+    let colors = tag::TagColors {
+        fill: ui.app_style().timeout_fill,
+        text: None,
     };
-
-    // Size the tag text to the widget and skip it when it cannot fit
-    let fill = ui.app_style().timeout_fill.to_opaque();
-    let font_size = (rect.height() * TAG_HEIGHT_RATIO).clamp(MIN_TAG_FONT_SIZE, MAX_TAG_FONT_SIZE);
-    let galley = ui.painter().layout_no_wrap(
-        text,
-        FontId::proportional(font_size),
-        centered_value::contrasting_text(fill),
-    );
-    let tag_size = galley.size() + vec2(2. * TAG_PADDING, TAG_PADDING);
-    let inner = rect.shrink(TAG_MARGIN);
-    if tag_size.x > inner.width() || tag_size.y > inner.height() {
-        return;
-    }
-
-    // Paint the pill above the widget contents
-    let tag_rect = align.align_size_within_rect(tag_size, inner);
-    let painter = ui.painter().with_clip_rect(rect);
-    painter.rect_filled(tag_rect, CornerRadius::same(3), fill);
-    painter.galley(tag_rect.min + vec2(TAG_PADDING, TAG_PADDING * 0.5), galley, fill);
-
-    // Explain the tag on hover
-    if let Some(description) = tooltip.or_else(|| freshness.description()) {
-        ui.interact(tag_rect, ui.id().with("stale_tag"), Sense::hover())
-            .on_hover_text(description);
-    }
+    tag::paint(ui, rect, align, None, text, colors, tooltip)
 }
 
 /// Returns `color` faded the same way as egui's weak text.

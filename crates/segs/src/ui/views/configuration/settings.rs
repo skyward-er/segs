@@ -11,7 +11,7 @@ use segs_ui::{
     },
 };
 
-use crate::ui::components::mapping_table;
+use crate::ui::components::{mapping_table, threshold};
 
 use crate::{
     dataflow::adapter::DataAdapterInstance,
@@ -135,6 +135,16 @@ fn show_widget_settings(ui: &mut Ui, settings: Vec<WidgetSetting<'_>>, adapter: 
             }
             continue;
         }
+        if let WidgetSetting::StreamThresholds { id, label, rows } = setting {
+            ui.push_id(id, |ui| {
+                ui.label(RichText::new(label).strong());
+                threshold::show_stream_table(ui, rows);
+            });
+            if index + 1 < setting_count {
+                ui.add_space(additional_row_spacing);
+            }
+            continue;
+        }
         if let WidgetSetting::IntegerTextMappings {
             id,
             label,
@@ -224,6 +234,7 @@ fn show_widget_setting(ui: &mut Ui, setting: WidgetSetting<'_>) {
             show_float_setting(ui, setting_id, value, range, step, desired_width);
         }
         WidgetSetting::IntegerTextMappings { .. }
+        | WidgetSetting::StreamThresholds { .. }
         | WidgetSetting::StateTransitions { .. }
         | WidgetSetting::Command { .. } => {
             unreachable!("mapping settings are rendered as full-width sections")
@@ -241,6 +252,7 @@ fn settings_label_width(ui: &Ui, settings: &[WidgetSetting<'_>]) -> f32 {
             !matches!(
                 setting,
                 WidgetSetting::IntegerTextMappings { .. }
+                    | WidgetSetting::StreamThresholds { .. }
                     | WidgetSetting::StateTransitions { .. }
                     | WidgetSetting::Command { .. }
             )
@@ -262,6 +274,7 @@ fn setting_label(setting: &WidgetSetting<'_>) -> &'static str {
         | WidgetSetting::Color { label, .. }
         | WidgetSetting::Integer { label, .. }
         | WidgetSetting::Float { label, .. }
+        | WidgetSetting::StreamThresholds { label, .. }
         | WidgetSetting::IntegerTextMappings { label, .. } => label,
     }
 }
@@ -276,6 +289,7 @@ fn setting_control_height(ui: &Ui, setting: &WidgetSetting<'_>) -> f32 {
             ui.spacing().interact_size.y
         }
         WidgetSetting::IntegerTextMappings { .. }
+        | WidgetSetting::StreamThresholds { .. }
         | WidgetSetting::StateTransitions { .. }
         | WidgetSetting::Command { .. } => 0.,
     }

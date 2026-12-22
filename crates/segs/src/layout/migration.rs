@@ -48,6 +48,7 @@ pub(super) fn migrate(bytes: &[u8]) -> Result<MigratedLayout, LayoutMigrationErr
             v7::NEXT_SCHEMA_VERSION => v8::migrate(&mut value),
             v8::NEXT_SCHEMA_VERSION => v9::migrate(&mut value),
             v9::NEXT_SCHEMA_VERSION => v10::migrate(&mut value),
+            v10::NEXT_SCHEMA_VERSION => v11::migrate(&mut value),
             _ => return Err(LayoutMigrationError::UnsupportedSchema(header.slug)),
         };
     }
@@ -454,6 +455,74 @@ mod v10 {
     }
 }
 
+/// Migration from layout schema v11 to v12.
+mod v11 {
+    use serde_json::{Value, json};
+
+    /// Schema version adding lower and upper value thresholds to every numeric widget.
+    pub const NEXT_SCHEMA_VERSION: u32 = 12;
+    /// Variants that show one numeric value and gain widget-level thresholds.
+    const THRESHOLD_VARIANTS: [&str; 2] = ["ValueDisplay", "Plot"];
+
+    /// Adds disabled thresholds to numeric widgets and to every P&ID value display symbol.
+    ///
+    /// Single-value widgets gain `thresholds`, while message viewers gain `stream_thresholds`
+    /// with one disabled entry per selected stream, in display order.
+    ///
+    /// Returns the next schema version.
+    pub(super) fn migrate(layout: &mut Value) -> u32 {
+        // Add disabled thresholds to numeric widgets, message viewer streams and P&ID value displays
+        if let Some(widgets) = layout.get_mut("widgets").and_then(Value::as_array_mut) {
+            for widget in widgets {
+                let Some(variant) = widget.get_mut("variant").and_then(Value::as_object_mut) else {
+                    continue;
+                };
+                for name in THRESHOLD_VARIANTS {
+                    if let Some(widget) = variant.get_mut(name).and_then(Value::as_object_mut) {
+                        widget.entry("thresholds").or_insert_with(disabled_thresholds);
+                    }
+                }
+                if let Some(message_viewer) = variant.get_mut("MessageViewer").and_then(Value::as_object_mut) {
+                    let entries = message_viewer
+                        .get("streams")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .map(|stream| json!({"stream": stream, "thresholds": disabled_thresholds()}))
+                        .collect::<Vec<_>>();
+                    message_viewer
+                        .entry("stream_thresholds")
+                        .or_insert(Value::Array(entries));
+                }
+                let elements = variant
+                    .get_mut("Pid")
+                    .and_then(|pid| pid.get_mut("elements"))
+                    .and_then(Value::as_array_mut);
+                for element in elements.into_iter().flatten() {
+                    if let Some(display) = element
+                        .pointer_mut("/symbol/ValueDisplay")
+                        .and_then(Value::as_object_mut)
+                    {
+                        display.entry("thresholds").or_insert_with(disabled_thresholds);
+                    }
+                }
+            }
+        }
+
+        // Mark the document ready for current deserialization
+        if let Some(layout) = layout.as_object_mut() {
+            layout.insert("schema_version".to_owned(), NEXT_SCHEMA_VERSION.into());
+        }
+
+        NEXT_SCHEMA_VERSION
+    }
+
+    /// Returns the wire shape of thresholds with both limits disabled.
+    fn disabled_thresholds() -> Value {
+        json!({"lower_enabled": false, "lower": 0.0, "upper_enabled": false, "upper": 0.0})
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use egui::{Rect, pos2, vec2};
@@ -612,5 +681,54 @@ mod tests {
                 1000
             );
         }
+
+        // Strip the v12 thresholds and add a P&ID value display in its v11 shape
+        let numeric_widgets = [(0, "Plot"), (1, "Plot"), (3, "ValueDisplay")];
+        let mut previous = migrated_value.clone();
+        previous["schema_version"] = 11.into();
+        for (index, variant) in numeric_widgets {
+            let widget = previous["widgets"][index]["variant"][variant].as_object_mut().unwrap();
+            widget.remove("thresholds");
+        }
+        let viewer = previous["widgets"][2]["variant"]["MessageViewer"]
+            .as_object_mut()
+            .unwrap();
+        viewer.remove("stream_thresholds");
+        viewer.insert("streams".to_owned(), json!([{"source_key": 1, "data_key": 7}]));
+        viewer.insert("stream_names".to_owned(), json!(["altitude"]));
+        previous["widgets"][6]["variant"]["Pid"]["elements"] = json!([{
+            "id": 0,
+            "pos": {"x": 0.0, "y": 0.0},
+            "rotation": "Deg0",
+            "symbol": {"ValueDisplay": {
+                "stream": null,
+                "unit": "bar",
+                "size": {"x": 10.0, "y": 4.0},
+                "color": null,
+                "decimals": 1
+            }}
+        }]);
+        previous["widgets"][6]["variant"]["Pid"]["next_element_id"] = 1.into();
+
+        // Verify every numeric widget and P&ID value display gains disabled thresholds
+        let upgraded = migrate(&serde_json::to_vec(&previous).unwrap()).unwrap();
+        let upgraded_value = serde_json::to_value(&upgraded.layout).unwrap();
+        assert_eq!(upgraded.persisted_schema_version, 11);
+        assert_eq!(upgraded.layout.schema_version, CURRENT_LAYOUT_SCHEMA);
+        let disabled = json!({"lower_enabled": false, "lower": 0.0, "upper_enabled": false, "upper": 0.0});
+        for (index, variant) in numeric_widgets {
+            assert_eq!(
+                upgraded_value["widgets"][index]["variant"][variant]["thresholds"],
+                disabled
+            );
+        }
+        assert_eq!(
+            upgraded_value["widgets"][2]["variant"]["MessageViewer"]["stream_thresholds"],
+            json!([{"stream": {"source_key": 1, "data_key": 7}, "thresholds": disabled}])
+        );
+        let display = &upgraded_value["widgets"][6]["variant"]["Pid"]["elements"][0]["symbol"]["ValueDisplay"];
+        assert_eq!(display["thresholds"], disabled);
+        assert_eq!(display["unit"], "bar");
+        assert_eq!(display["decimals"], 1);
     }
 }

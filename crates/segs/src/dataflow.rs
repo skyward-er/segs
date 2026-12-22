@@ -135,6 +135,28 @@ pub enum DataValue {
     String(String),
 }
 
+impl DataValue {
+    /// Returns the value as a floating-point number.
+    ///
+    /// Returns `None` for booleans and strings, which have no numeric magnitude.
+    /// 64-bit integers beyond 2^53 lose precision in the conversion.
+    pub fn as_f64(&self) -> Option<f64> {
+        match *self {
+            Self::U8(value) => Some(value.into()),
+            Self::U16(value) => Some(value.into()),
+            Self::U32(value) => Some(value.into()),
+            Self::U64(value) => Some(value as f64),
+            Self::I8(value) => Some(value.into()),
+            Self::I16(value) => Some(value.into()),
+            Self::I32(value) => Some(value.into()),
+            Self::I64(value) => Some(value as f64),
+            Self::F32(value) => Some(value.into()),
+            Self::F64(value) => Some(value),
+            Self::Bool(_) | Self::String(_) => None,
+        }
+    }
+}
+
 impl fmt::Display for DataValue {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

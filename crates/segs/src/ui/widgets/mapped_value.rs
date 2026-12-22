@@ -100,6 +100,7 @@ impl WidgetTrait for MappedValueWidget {
             self.text_size,
             false,
             dimmed,
+            false,
         );
         staleness::paint_tag(ui, ui.max_rect(), Align2::RIGHT_TOP, freshness, None);
     }

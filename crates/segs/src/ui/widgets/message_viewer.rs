@@ -9,7 +9,10 @@ use serde::{Deserialize, Serialize};
 use crate::{
     dataflow::{StreamKey, store::DataStore},
     ui::{
-        components::staleness::{self, Freshness},
+        components::{
+            staleness::{self, Freshness},
+            threshold::{self, Breach, BreachCounts, Thresholds},
+        },
         widget_settings::{WidgetDataSetting, WidgetSetting},
         widgets::WidgetTrait,
     },
@@ -37,6 +40,8 @@ pub struct MessageViewerWidget {
     show_stale_warning: bool,
     /// Milliseconds without a new sample before highlighting a value as stale.
     stale_after_ms: i64,
+    /// Limits of each selected stream, past which its value is shown in red.
+    stream_thresholds: Vec<StreamThresholds>,
 }
 
 impl Default for MessageViewerWidget {
@@ -49,6 +54,7 @@ impl Default for MessageViewerWidget {
             text_size: DEFAULT_TEXT_SIZE,
             show_stale_warning: true,
             stale_after_ms: staleness::DEFAULT_STALE_AFTER_MS,
+            stream_thresholds: Vec::new(),
         }
     }
 }
@@ -60,8 +66,9 @@ impl WidgetTrait for MessageViewerWidget {
         let widget_rect = ui.max_rect();
         Frame::new().inner_margin(ui.spacing().window_margin).show(ui, |ui| {
             // Draw the inset header outside the scroll area so it remains fixed
+            let mut header_right = widget_rect.left();
             if !self.header.is_empty() {
-                Frame::new()
+                header_right = Frame::new()
                     .inner_margin(Margin {
                         left: INNER_MARGIN,
                         right: INNER_MARGIN,
@@ -77,8 +84,11 @@ impl WidgetTrait for MessageViewerWidget {
                             )
                             .extend()
                             .selectable(false),
-                        );
-                    });
+                        )
+                        .rect
+                        .right()
+                    })
+                    .inner;
             }
 
             // Show the padded empty state without constructing grid geometry
@@ -100,12 +110,14 @@ impl WidgetTrait for MessageViewerWidget {
                 name_baseline: f32,
                 value_baseline: f32,
                 freshness: Freshness,
+                breach: Option<Breach>,
             }
 
             // Initialize shared rendering resources and grid geometry accumulators
             let app_style = ui.app_style();
             let text_color = ui.visuals().text_color();
             let weak_text_color = ui.visuals().weak_text_color();
+            let threshold_color = threshold::color(ui);
             let timeout_fill = app_style.timeout_fill;
             let name_font = app_style.base_font_of(text_size);
             let value_font = FontId::monospace(text_size);
@@ -117,6 +129,12 @@ impl WidgetTrait for MessageViewerWidget {
             let mut row_descent: f32 = 0.;
             let mut stale_count = 0;
             let mut oldest = Freshness::Fresh;
+            let mut breach_counts = BreachCounts::default();
+            // Reserve a marker column only while a threshold can mark values
+            let any_threshold = self
+                .stream_thresholds
+                .iter()
+                .any(|entry| entry.thresholds.lower_enabled || entry.thresholds.upper_enabled);
 
             // Prepare each selected stream and accumulate grid measurements in the same pass
             let rows = self
@@ -131,17 +149,28 @@ impl WidgetTrait for MessageViewerWidget {
                         .map(String::as_str)
                         .unwrap_or("Unavailable field");
                     let latest = data_store.latest(*stream);
-                    let (value_text, value_color) = match latest.as_ref() {
-                        Some((_, value)) => (value.to_string(), text_color),
-                        None => ("No data".to_owned(), weak_text_color),
-                    };
-
                     // Highlight values that have not been updated within the configured timeout
                     let freshness = match latest.as_ref() {
                         Some((timestamp, _)) if self.show_stale_warning => {
                             staleness::freshness(ui, data_store, *timestamp, self.stale_after_ms)
                         }
                         _ => Freshness::Fresh,
+                    };
+
+                    // Mark values past a threshold with their direction, in red unless the stale badge is behind them
+                    let breach = latest.as_ref().and_then(|(_, value)| {
+                        let entry = self.stream_thresholds.iter().find(|entry| entry.stream == *stream)?;
+                        entry.thresholds.check(value)
+                    });
+                    breach_counts.add(breach);
+                    let (value_text, value_color) = match (latest.as_ref(), breach) {
+                        (Some((_, value)), Some(breach)) if freshness.is_stale() => {
+                            (format!("{} {value}", breach.marker()), text_color)
+                        }
+                        (Some((_, value)), Some(breach)) => (format!("{} {value}", breach.marker()), threshold_color),
+                        (Some((_, value)), None) if any_threshold => (format!("  {value}"), text_color),
+                        (Some((_, value)), None) => (value.to_string(), text_color),
+                        (None, _) => ("No data".to_owned(), weak_text_color),
                     };
 
                     // Keep the oldest stale value for the widget-level tag
@@ -177,6 +206,7 @@ impl WidgetTrait for MessageViewerWidget {
                         name_baseline,
                         value_baseline,
                         freshness,
+                        breach,
                     }
                 })
                 .collect::<Vec<_>>();
@@ -209,34 +239,44 @@ impl WidgetTrait for MessageViewerWidget {
                             row.top() + row_ascent - prepared_row.value_baseline,
                         );
 
-                        // Paint and annotate stale values using their rendered glyph bounds
-                        if let Some(stale_age) = prepared_row.freshness.age() {
-                            let visual_bounds = galley_visual_vertical_bounds(&prepared_row.value_galley);
-                            let value_rect = Rect::from_min_max(
-                                pos2(
-                                    value_position.x - STALE_VALUE_HORIZONTAL_PADDING,
-                                    value_position.y + visual_bounds.0 - STALE_VALUE_VERTICAL_PADDING,
-                                ),
-                                pos2(
-                                    value_position.x
-                                        + prepared_row.value_galley.size().x
-                                        + STALE_VALUE_HORIZONTAL_PADDING,
-                                    value_position.y + visual_bounds.1 + STALE_VALUE_VERTICAL_PADDING,
-                                ),
-                            );
+                        // Measure the value's rendered glyph bounds for its badge and hover area
+                        let visual_bounds = galley_visual_vertical_bounds(&prepared_row.value_galley);
+                        let value_rect = Rect::from_min_max(
+                            pos2(
+                                value_position.x - STALE_VALUE_HORIZONTAL_PADDING,
+                                value_position.y + visual_bounds.0 - STALE_VALUE_VERTICAL_PADDING,
+                            ),
+                            pos2(
+                                value_position.x + prepared_row.value_galley.size().x + STALE_VALUE_HORIZONTAL_PADDING,
+                                value_position.y + visual_bounds.1 + STALE_VALUE_VERTICAL_PADDING,
+                            ),
+                        );
+
+                        // Paint the badge behind stale values
+                        let stale_age = prepared_row.freshness.age();
+                        if stale_age.is_some() {
                             ui.painter()
                                 .rect_filled(value_rect, CornerRadius::same(3), timeout_fill);
+                        }
 
+                        // Explain stale values and values past a threshold on hover
+                        if stale_age.is_some() || prepared_row.breach.is_some() {
+                            let mut explanation = Vec::new();
+                            if let Some(breach) = prepared_row.breach {
+                                explanation.push(breach.description());
+                            }
+                            if let Some(stale_age) = stale_age {
+                                if matches!(prepared_row.freshness, Freshness::NoLink { .. }) {
+                                    explanation.push("No frames are being received".to_owned());
+                                }
+                                explanation.push(format_stale_age(stale_age));
+                            }
                             let value_response =
-                                ui.interact(value_rect, row_response.id.with("stale_value"), Sense::hover());
-                            if value_response.hovered() {
+                                ui.interact(value_rect, row_response.id.with("value_warning"), Sense::hover());
+                            if value_response.hovered() && stale_age.is_some() {
                                 ui.ctx().request_repaint_after(Duration::from_secs(1));
                             }
-                            let link = match prepared_row.freshness {
-                                Freshness::NoLink { .. } => "No frames are being received. ",
-                                _ => "",
-                            };
-                            value_response.on_hover_text(format!("{link}{}", format_stale_age(stale_age)));
+                            value_response.on_hover_text(explanation.join("\n"));
                         }
 
                         // Paint the prepared name and value text over the completed row background
@@ -246,9 +286,13 @@ impl WidgetTrait for MessageViewerWidget {
                     }
                 });
 
-            // Summarize stale rows in one tag above the scrolled content
+            // Summarize stale rows and rows past a threshold in side-by-side tags above the scrolled content
             let tooltip = format!("{stale_count} of {} values stale", self.streams.len());
-            staleness::paint_tag(ui, widget_rect, Align2::RIGHT_TOP, oldest, Some(tooltip));
+            let stale_tag = staleness::paint_tag(ui, widget_rect, Align2::RIGHT_TOP, oldest, Some(tooltip));
+            // Keep the threshold tag clear of the header, skipping it when there is no room
+            let mut threshold_area = widget_rect;
+            threshold_area.min.x = header_right;
+            threshold::paint_summary_tag(ui, threshold_area, Align2::RIGHT_TOP, stale_tag, breach_counts);
         });
     }
 
@@ -278,6 +322,49 @@ impl WidgetTrait for MessageViewerWidget {
         if show_stale_after {
             settings.push(staleness::stale_after_setting(&mut self.stale_after_ms));
         }
+        // Keep one threshold entry per selected stream in display order, carrying limits across source changes
+        let synchronized = self.stream_thresholds.len() == self.streams.len()
+            && self
+                .stream_thresholds
+                .iter()
+                .zip(&self.streams)
+                .all(|(entry, stream)| entry.stream == *stream);
+        if !synchronized {
+            let previous = std::mem::take(&mut self.stream_thresholds);
+            self.stream_thresholds = self
+                .streams
+                .iter()
+                .map(|stream| {
+                    let existing = previous
+                        .iter()
+                        .find(|entry| entry.stream == *stream)
+                        .or_else(|| previous.iter().find(|entry| entry.stream.data_key == stream.data_key));
+                    StreamThresholds {
+                        stream: *stream,
+                        thresholds: existing.map(|entry| entry.thresholds).unwrap_or_default(),
+                    }
+                })
+                .collect();
+        }
+
+        // Edit every stream's limits in one table named like the rows
+        let rows = self
+            .stream_thresholds
+            .iter_mut()
+            .enumerate()
+            .map(|(position, entry)| {
+                let name = self
+                    .stream_names
+                    .get(position)
+                    .map_or("Unavailable field", String::as_str);
+                (name, &mut entry.thresholds)
+            })
+            .collect();
+        settings.push(WidgetSetting::StreamThresholds {
+            id: "stream_thresholds",
+            label: "Thresholds",
+            rows,
+        });
 
         settings
     }
@@ -289,6 +376,15 @@ impl WidgetTrait for MessageViewerWidget {
     fn default_size(&self) -> Vec2 {
         vec2(3., 2.)
     }
+}
+
+/// Thresholds configured for one displayed stream.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+struct StreamThresholds {
+    /// Stream the limits apply to.
+    stream: StreamKey,
+    /// Lower and upper limits of the stream's values.
+    thresholds: Thresholds,
 }
 
 /// Returns the first text row's baseline relative to the galley's top edge.
@@ -345,6 +441,15 @@ mod tests {
             text_size: 18,
             show_stale_warning: false,
             stale_after_ms: 2500,
+            stream_thresholds: vec![StreamThresholds {
+                stream: stream_key(0, 0),
+                thresholds: Thresholds {
+                    lower_enabled: true,
+                    lower: -1.5,
+                    upper_enabled: false,
+                    upper: 10.,
+                },
+            }],
         };
 
         let json = serde_json::to_string(&widget).unwrap();

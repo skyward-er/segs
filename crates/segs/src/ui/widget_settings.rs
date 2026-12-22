@@ -127,6 +127,15 @@ pub enum WidgetSetting<'a> {
         /// Optional total control width in logical points.
         desired_width: Option<f32>,
     },
+    /// Per-stream lower and upper thresholds rendered as a full-width table, one row per stream.
+    StreamThresholds {
+        /// Stable interaction identifier.
+        id: &'static str,
+        /// User-facing heading rendered by the settings panel.
+        label: &'static str,
+        /// Rows in display order, each a stream name and its thresholds edited in place.
+        rows: Vec<(&'a str, &'a mut crate::ui::components::threshold::Thresholds)>,
+    },
     /// An ordered integer-to-text mapping rendered as a full-width editable table.
     IntegerTextMappings {
         /// Stable interaction identifier.
@@ -286,6 +295,7 @@ impl<'a> WidgetSetting<'a> {
             | Self::Color { id, .. }
             | Self::Integer { id, .. }
             | Self::Float { id, .. }
+            | Self::StreamThresholds { id, .. }
             | Self::IntegerTextMappings { id, .. } => id,
         }
     }

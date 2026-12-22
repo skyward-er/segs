@@ -1,7 +1,7 @@
 use egui::{Align, Color32, FontId, Ui, Vec2, pos2};
 use segs_ui::style::CtxStyleExt;
 
-use super::{auto_size, staleness};
+use super::{auto_size, staleness, threshold};
 
 /// Default fixed value text size in logical points.
 pub const DEFAULT_TEXT_SIZE: i64 = 32;
@@ -21,6 +21,7 @@ const AUTO_SIZE_MARGIN_RATIO: f32 = 0.05;
 /// `reserve_empty_label` preserves the label line when `label` is empty.
 /// `dimmed` fades the value line and the background so placeholders such as
 /// "No data" or stale readings are not mistaken for live values.
+/// `alert` paints the value line in the threshold color, before any dimming.
 #[expect(clippy::too_many_arguments)]
 pub fn show(
     ui: &Ui,
@@ -32,6 +33,7 @@ pub fn show(
     text_size: i64,
     reserve_empty_label: bool,
     dimmed: bool,
+    alert: bool,
 ) {
     // Resolve the shared text size against the caller's stable sizing input
     let container = ui.max_rect();
@@ -59,7 +61,10 @@ pub fn show(
         None => (ui.visuals().weak_text_color(), ui.visuals().text_color()),
     };
 
-    // Dim placeholder and stale values so they are never mistaken for a live reading
+    // Flag values past a threshold, then dim placeholder and stale values
+    if alert {
+        value_color = threshold::color(ui);
+    }
     if dimmed {
         value_color = staleness::dim(ui, value_color);
     }

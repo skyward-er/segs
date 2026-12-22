@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     dataflow::{DataValue, StreamKey, preview::PreviewContext, store::DataStore},
     ui::{
-        components::staleness,
+        components::{staleness, threshold::Thresholds},
         widget_settings::{WidgetDataSetting, WidgetSetting},
         widgets::WidgetTrait,
     },
@@ -318,6 +318,7 @@ impl PidWidget {
                 size: vec2(10.0, 4.0),
                 color: None,
                 decimals: Some(1),
+                thresholds: Thresholds::default(),
             },
         );
         diagram.add_element(
@@ -449,6 +450,8 @@ pub enum Symbol {
         /// app's adaptive formatting. Integer values are never padded.
         #[serde(default)]
         decimals: Option<u8>,
+        /// Limits past which the value is shown in red and the widget is tagged.
+        thresholds: Thresholds,
     },
     /// Fixed text.
     Label {
@@ -589,23 +592,24 @@ impl MotorValveKind {
 /// Returns the text shown by a value display: the latest value, rounded to `decimals` if set,
 /// followed by `unit`.
 ///
+/// The returned tuple contains the display text and the value it was formatted from.
 /// Returns `Err` with "No stream" or "No data" when there is nothing to show.
 fn value_text(
     stream: Option<StreamKey>,
     unit: &str,
     decimals: Option<u8>,
     data_store: &DataStore,
-) -> Result<String, &'static str> {
+) -> Result<(String, DataValue), &'static str> {
     let stream = stream.ok_or("No stream")?;
     let (_, value) = data_store.latest(stream).ok_or("No data")?;
-    let value = match decimals {
+    let text = match decimals {
         Some(decimals) => format!("{value:.*}", usize::from(decimals)),
         None => value.to_string(),
     };
     if unit.is_empty() {
-        Ok(value)
+        Ok((text, value))
     } else {
-        Ok(format!("{value} {unit}"))
+        Ok((format!("{text} {unit}"), value))
     }
 }
 

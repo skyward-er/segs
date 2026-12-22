@@ -9,12 +9,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::PidWidget;
-use crate::{layout::CURRENT_LAYOUT_SCHEMA, ui::components::staleness};
+use crate::{
+    layout::CURRENT_LAYOUT_SCHEMA,
+    ui::components::{staleness, threshold::Thresholds},
+};
 
 /// Marks a file as a SEGS v2 P&ID export.
 const FORMAT: &str = "segs-pid";
 /// Layout schema that added the diagram's stale threshold.
 const STALE_THRESHOLD_SCHEMA: u32 = 11;
+/// Layout schema that added value thresholds to value display symbols.
+const VALUE_THRESHOLDS_SCHEMA: u32 = 12;
 
 /// Writes `diagram` to `path` as JSON.
 ///
@@ -31,8 +36,8 @@ pub(super) fn export(path: &Path, diagram: &PidWidget) -> Result<(), String> {
 
 /// Reads a diagram exported with [`export`] and appends it to `diagram`.
 ///
-/// Files from before schema 11 lack the stale threshold, which is filled in before decoding.
-/// Any later change to the P&ID wire format must convert older files here as well.
+/// Files from before schema 11 lack the stale threshold, and files from before schema 12 lack
+/// the value display thresholds; both are filled in before decoding. Any later change to the P&ID wire format must convert older files here as well.
 ///
 /// Returns the number of symbols added, or a readable error when the file cannot be read,
 /// is not a P&ID export, or was written by a newer version; on error `diagram` is unchanged.
@@ -59,6 +64,21 @@ pub(super) fn import(path: &Path, diagram: &mut PidWidget) -> Result<usize, Stri
         diagram
             .entry("stale_after_ms")
             .or_insert(staleness::DEFAULT_STALE_AFTER_MS.into());
+    }
+
+    // Fill in disabled value display thresholds missing from older files
+    if header.schema_version < VALUE_THRESHOLDS_SCHEMA
+        && let Some(elements) = file.pointer_mut("/diagram/elements").and_then(Value::as_array_mut)
+    {
+        let disabled = serde_json::to_value(Thresholds::default()).expect("thresholds serialize to JSON");
+        for element in elements {
+            if let Some(display) = element
+                .pointer_mut("/symbol/ValueDisplay")
+                .and_then(Value::as_object_mut)
+            {
+                display.entry("thresholds").or_insert_with(|| disabled.clone());
+            }
+        }
     }
     let file: ImportFile = serde_json::from_value(file).map_err(|error| format!("Damaged P&ID file: {error}"))?;
     let elements = file.diagram.elements.len();

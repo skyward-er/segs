@@ -2,14 +2,17 @@ use std::ops::RangeInclusive;
 
 use egui::{Align2, Color32, Id, Stroke, Ui};
 use segs_memory::MemoryExt;
-use segs_plot::{HoverPosition, format_number, mapped_line};
+use segs_plot::{HLine, HoverPosition, LineStyle, PlotUi, format_number, mapped_line};
 use segs_ui::widgets::plot::{LineSettings, PlotOptions, plot_widget};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     dataflow::{DataPoint, DataStream, StreamKey, store::DataStore},
     ui::{
-        components::staleness,
+        components::{
+            staleness,
+            threshold::{self, Thresholds},
+        },
         widget_settings::{WidgetDataSetting, WidgetSetting},
         widgets::WidgetTrait,
     },
@@ -50,6 +53,8 @@ pub struct PlotWidget {
     y_max: f64,
     /// Milliseconds without a new sample after which the plot is tagged stale.
     stale_after_ms: i64,
+    /// Limits drawn as dashed lines, past which the latest value is tagged.
+    thresholds: Thresholds,
 }
 
 impl Default for PlotWidget {
@@ -66,6 +71,7 @@ impl Default for PlotWidget {
             y_min: DEFAULT_Y_MIN,
             y_max: DEFAULT_Y_MAX,
             stale_after_ms: staleness::DEFAULT_STALE_AFTER_MS,
+            thresholds: Thresholds::default(),
         }
     }
 }
@@ -80,6 +86,7 @@ impl WidgetTrait for PlotWidget {
             color: self.line_color.to_opaque(),
         };
         let stroke = Stroke::new(settings.width, settings.color);
+        let threshold_color = threshold::color(ui);
         let history_seconds = self.history_seconds;
         let y_bounds = configured_y_bounds(self.auto_y_bounds, self.y_min, self.y_max);
         let y_configuration = YConfiguration::from_bounds(y_bounds.as_ref());
@@ -114,6 +121,9 @@ impl WidgetTrait for PlotWidget {
                         };
                         let points = points_in_range(points, range, !following);
 
+                        // Draw the threshold limits behind the data
+                        add_threshold_lines(plot_ui, &self.thresholds, threshold_color);
+
                         // Map the selected borrowed suffix directly into the rendered path
                         if !points.is_empty() {
                             plot_ui.add(mapped_line(
@@ -142,6 +152,9 @@ impl WidgetTrait for PlotWidget {
                         };
                         let points = points_in_range(points, range, !following);
 
+                        // Draw the threshold limits behind the data
+                        add_threshold_lines(plot_ui, &self.thresholds, threshold_color);
+
                         // Map the selected borrowed suffix directly into the rendered path
                         if !points.is_empty() {
                             plot_ui.add(mapped_line(
@@ -161,10 +174,16 @@ impl WidgetTrait for PlotWidget {
         };
 
         // Tag the plot area once the stream stops updating
-        if let Some(timestamp) = latest_timestamp {
+        let stale_tag = latest_timestamp.and_then(|timestamp| {
             let freshness = staleness::freshness(ui, data_store, timestamp, self.stale_after_ms);
-            staleness::paint_tag(ui, response.rect, Align2::LEFT_TOP, freshness, None);
-        }
+            staleness::paint_tag(ui, response.rect, Align2::LEFT_TOP, freshness, None)
+        });
+
+        // Tag the plot area beside the stale tag while the latest value is past a threshold
+        let breach = stream
+            .and_then(DataStream::last)
+            .and_then(|(_, value)| self.thresholds.check(&value));
+        threshold::paint_tag(ui, response.rect, Align2::LEFT_TOP, stale_tag, breach);
     }
 
     fn data_settings(&mut self) -> Vec<WidgetDataSetting<'_>> {
@@ -209,6 +228,7 @@ impl WidgetTrait for PlotWidget {
             ]);
         }
         settings.push(staleness::stale_after_setting(&mut self.stale_after_ms));
+        settings.extend(self.thresholds.settings());
 
         settings
     }
@@ -228,6 +248,26 @@ fn persistent_label(stream_key: Option<StreamKey>, stream_name: &str, stream: Op
         .and_then(DataStream::last)
         .map_or_else(|| "No data".to_owned(), |(_, value)| format!("{value:.3}"));
     format!("{stream_name}: {value}")
+}
+
+/// Adds a dashed horizontal line in `color` at each enabled threshold.
+///
+/// The lines take part in automatic vertical bounds, so the limits stay in view.
+fn add_threshold_lines(plot_ui: &mut PlotUi<'_>, thresholds: &Thresholds, color: Color32) {
+    let lines = [
+        (thresholds.lower_enabled, "Lower threshold", thresholds.lower),
+        (thresholds.upper_enabled, "Upper threshold", thresholds.upper),
+    ];
+    for (enabled, name, value) in lines {
+        if enabled && value.is_finite() {
+            plot_ui.add(
+                HLine::new(name, value)
+                    .color(color)
+                    .style(LineStyle::dashed_dense())
+                    .allow_hover(false),
+            );
+        }
+    }
 }
 
 /// Formats the nearest plotted sample as a time-series hover label.

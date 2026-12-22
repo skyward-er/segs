@@ -5,7 +5,10 @@ use egui::{DragValue, Grid, Ui, color_picker};
 use super::{ElementId, IconKind, MotorValveKind, PidWidget, Symbol};
 use crate::{
     dataflow::adapter::DataAdapterInstance,
-    ui::{views::configuration::settings::stream_selector, widget_settings::StreamValueFilter},
+    ui::{
+        components::threshold::Thresholds, views::configuration::settings::stream_selector,
+        widget_settings::StreamValueFilter,
+    },
 };
 
 /// Size limits for labels and value displays, in diagram units.
@@ -111,6 +114,7 @@ fn show_element(ui: &mut Ui, diagram: &mut PidWidget, id: ElementId, adapter: Op
             size,
             color,
             decimals,
+            thresholds,
         } => {
             stream_selector::show(ui, "Stream", stream, None, StreamValueFilter::Any, adapter);
             ui.add_space(4.);
@@ -127,6 +131,7 @@ fn show_element(ui: &mut Ui, diagram: &mut PidWidget, id: ElementId, adapter: Op
                 optional_row(ui, "Decimals", decimals, 2, |ui, decimals| {
                     ui.add(DragValue::new(decimals).range(0..=MAX_DECIMALS));
                 });
+                threshold_rows(ui, thresholds);
             });
         }
         Symbol::Label { text, size } => {
@@ -168,6 +173,25 @@ fn optional_row<T: Copy>(
         }
     }
     ui.end_row();
+}
+
+/// Adds a grid row per threshold, each a checkbox enabling a limit and the limit's value.
+///
+/// A disabled limit keeps its value, so enabling it again restores it.
+fn threshold_rows(ui: &mut Ui, thresholds: &mut Thresholds) {
+    let rows = [
+        ("Lower threshold", &mut thresholds.lower_enabled, &mut thresholds.lower),
+        ("Upper threshold", &mut thresholds.upper_enabled, &mut thresholds.upper),
+    ];
+    for (label, enabled, value) in rows {
+        ui.checkbox(enabled, label);
+        if *enabled {
+            ui.add(DragValue::new(value).speed(0.1));
+        } else {
+            ui.weak("Off");
+        }
+        ui.end_row();
+    }
 }
 
 /// Adds width and height rows for a text box size, in diagram units.

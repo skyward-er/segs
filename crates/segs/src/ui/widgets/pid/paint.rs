@@ -11,6 +11,7 @@ use crate::{
     ui::components::{
         auto_size,
         staleness::{self, Freshness},
+        threshold::{self, BreachCounts},
     },
 };
 
@@ -47,26 +48,28 @@ pub fn show(widget: &PidWidget, ui: &Ui, data_store: &DataStore) {
         return;
     };
     let view = View::fit(bounds, rect.shrink(rect.size().min_elem() * MARGIN_RATIO));
-    let (stale_count, oldest) = paint_diagram(widget, ui, &painter, &view, data_store);
+    let alerts = paint_diagram(widget, ui, &painter, &view, data_store);
 
-    // Summarize stale symbols in one tag over the diagram
-    let plural = if stale_count == 1 { "" } else { "s" };
-    let tooltip = format!("{stale_count} symbol{plural} with stale data, marked in amber");
-    staleness::paint_tag(ui, rect, Align2::RIGHT_TOP, oldest, Some(tooltip));
+    // Summarize stale symbols and values past a threshold in side-by-side tags over the diagram
+    let plural = if alerts.stale_count == 1 { "" } else { "s" };
+    let tooltip = format!("{} symbol{plural} with stale data, marked in amber", alerts.stale_count);
+    let stale_tag = staleness::paint_tag(ui, rect, Align2::RIGHT_TOP, alerts.oldest, Some(tooltip));
+    threshold::paint_summary_tag(ui, rect, Align2::RIGHT_TOP, stale_tag, alerts.breach_counts);
 }
 
 /// Paints pipes and symbols through `view`, with live state taken from the data store.
 ///
-/// Symbols whose stream stopped updating are dimmed and flagged with an amber marker.
-/// The returned tuple contains the number of stale symbols and the freshness of the
-/// oldest one, which is [`Freshness::Fresh`] when none is stale.
+/// Symbols whose stream stopped updating are dimmed and flagged with an amber marker, and
+/// values past one of their thresholds are painted red.
+///
+/// Returns the stale and past-threshold symbols to summarize in the widget's tags.
 pub(super) fn paint_diagram(
     widget: &PidWidget,
     ui: &Ui,
     painter: &Painter,
     view: &View,
     data_store: &DataStore,
-) -> (usize, Freshness) {
+) -> Alerts {
     let line_color = ui.visuals().text_color();
 
     // Draw pipes first so symbols paint over their ends
@@ -80,18 +83,21 @@ pub(super) fn paint_diagram(
     }
 
     // Classify each symbol's stream while keeping the oldest stale one for the widget tag
-    let mut stale_count = 0;
-    let mut oldest = Freshness::Fresh;
-    let mut freshness_of = |stream: Option<StreamKey>| {
+    let mut alerts = Alerts {
+        stale_count: 0,
+        oldest: Freshness::Fresh,
+        breach_counts: BreachCounts::default(),
+    };
+    let freshness_of = |alerts: &mut Alerts, stream: Option<StreamKey>| {
         let freshness = stream
             .and_then(|stream| data_store.latest(stream))
             .map_or(Freshness::Fresh, |(timestamp, _)| {
                 staleness::freshness(ui, data_store, timestamp, widget.stale_after_ms)
             });
         if freshness.is_stale() {
-            stale_count += 1;
-            if freshness.age() > oldest.age() {
-                oldest = freshness;
+            alerts.stale_count += 1;
+            if freshness.age() > alerts.oldest.age() {
+                alerts.oldest = freshness;
             }
         }
         freshness
@@ -110,7 +116,7 @@ pub(super) fn paint_diagram(
             Symbol::MotorValve { kind, stream } => {
                 let state = kind.state(*stream, data_store);
                 let (mut open, mut closed) = (ui.app_style().success_fill, ui.app_style().error_fill);
-                let stale = freshness_of(*stream).is_stale();
+                let stale = freshness_of(&mut alerts, *stream).is_stale();
                 if stale {
                     open = staleness::dim_fill(ui, open);
                     closed = staleness::dim_fill(ui, closed);
@@ -125,13 +131,24 @@ pub(super) fn paint_diagram(
                 unit,
                 color,
                 decimals,
+                thresholds,
                 ..
             } => {
-                // Dim placeholders and stale values so they are never mistaken for a live reading
-                let stale = freshness_of(*stream).is_stale();
+                // Mark values past a threshold with their direction in red, then dim stale values and placeholders
+                let stale = freshness_of(&mut alerts, *stream).is_stale();
                 let (text, text_color) = match value_text(*stream, unit, *decimals, data_store) {
-                    Ok(text) if stale => (text, staleness::dim(ui, color.unwrap_or(line_color))),
-                    Ok(text) => (text, color.unwrap_or(line_color)),
+                    Ok((text, value)) => {
+                        let breach = thresholds.check(&value);
+                        alerts.breach_counts.add(breach);
+                        let (text, mut text_color) = match breach {
+                            Some(breach) => (format!("{} {text}", breach.marker()), threshold::color(ui)),
+                            None => (text, color.unwrap_or(line_color)),
+                        };
+                        if stale {
+                            text_color = staleness::dim(ui, text_color);
+                        }
+                        (text, text_color)
+                    }
                     Err(placeholder) => (placeholder.to_owned(), ui.visuals().weak_text_color()),
                 };
                 paint_fitted_text(
@@ -160,7 +177,17 @@ pub(super) fn paint_diagram(
         }
     }
 
-    (stale_count, oldest)
+    alerts
+}
+
+/// Symbols of one painted diagram that need the user's attention.
+pub(super) struct Alerts {
+    /// Number of symbols whose stream stopped updating.
+    stale_count: usize,
+    /// Freshness of the oldest stale symbol, or [`Freshness::Fresh`] when none is stale.
+    oldest: Freshness,
+    /// Number of value displays above and below their thresholds.
+    breach_counts: BreachCounts,
 }
 
 /// Mapping from diagram space to screen space with a uniform scale.

@@ -17,7 +17,10 @@ use super::{
 };
 use crate::{
     dataflow::{adapter::DataAdapterInstance, store::DataStore},
-    ui::widgets::{WidgetData, WidgetVariant},
+    ui::{
+        components::threshold::Thresholds,
+        widgets::{WidgetData, WidgetVariant},
+    },
 };
 
 const EDITOR_ID: &str = "pid_editor";
@@ -438,6 +441,7 @@ fn palette_entries() -> Vec<(&'static str, Symbol)> {
                 size: vec2(10.0, 4.0),
                 color: None,
                 decimals: None,
+                thresholds: Thresholds::default(),
             },
         ),
         (

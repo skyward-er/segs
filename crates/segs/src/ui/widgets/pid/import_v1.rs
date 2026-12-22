@@ -11,6 +11,7 @@ use egui::{Color32, Pos2, pos2, vec2};
 use serde::{Deserialize, de::IgnoredAny};
 
 use super::{AnchorRef, IconKind, MotorValveKind, PidWidget, Rotation, Symbol};
+use crate::ui::components::threshold::Thresholds;
 
 /// v1 value displays always showed this many decimals.
 const V1_DECIMALS: u8 = 5;
@@ -143,6 +144,7 @@ fn convert_symbol(symbol: &V1Symbol) -> Symbol {
                 V1DisplayColor::Custom([r, g, b, a]) => Some(Color32::from_rgba_premultiplied(r, g, b, a)),
             },
             decimals: Some(V1_DECIMALS),
+            thresholds: Thresholds::default(),
         },
         V1Symbol::Label(label) => Symbol::Label {
             text: label.text.clone(),
